@@ -204,6 +204,21 @@ describe("puzzle download", () => {
     expect(http.calls).toEqual([]);
   });
 
+  test("a click inside the 15 minute floor does not ask for a session", async () => {
+    const http = recorder();
+    await withStore(async (store) => {
+      store.setLastRequestAt(UNLOCK);
+      const client = new PuzzleClient(store, http.get, () => new Date("2025-12-03T05:10:00.000Z"));
+      expect(await client.downloadInput(2025, 3)).toMatchObject({
+        ok: false,
+        reason: "throttled",
+        timeLeft: "5 minutes",
+      });
+      expect(store.sessionId()).toBeNull();
+    });
+    expect(http.calls).toEqual([]);
+  });
+
   test("records the request time before the response arrives", async () => {
     await withStore(async (store) => {
       store.setSessionId(SESSION);

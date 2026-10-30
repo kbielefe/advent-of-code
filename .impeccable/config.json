@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-10-30T02:20:56.598Z",
+        "reason": "Karl, 2026-10-29: the workshop copies who-do-i-have, which specifies Inter for body text"
+      }
+    ]
+  }
+}

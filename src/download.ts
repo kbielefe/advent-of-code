@@ -154,20 +154,21 @@ export class PuzzleClient {
 
     if (this.alreadyHave(year, day, target)) return { ok: false, reason: "cached" };
 
-    const unlocksAt = unlockInstant(year, day);
-    if (this.now().getTime() < Date.parse(unlocksAt)) {
-      return { ok: false, reason: "locked", unlocksAt };
+    const opensAt = unlocksAt(year, day);
+    if (this.now().getTime() < Date.parse(opensAt)) {
+      return { ok: false, reason: "locked", unlocksAt: opensAt };
     }
 
     if (target.kind === "page" && target.part === 2 && this.store.page(year, day, 1) === null) {
       return { ok: false, reason: "part-2-needs-part-1" };
     }
 
-    const sessionId = this.store.sessionId();
-    if (sessionId === null) return { ok: false, reason: "no-session" };
-
+    // A click inside the floor must not ask for a cookie, because no request will be sent.
     const limited = this.throttle();
     if (limited) return limited;
+
+    const sessionId = this.store.sessionId();
+    if (sessionId === null) return { ok: false, reason: "no-session" };
 
     return { url: puzzleUrl(year, day, target.kind), sessionId };
   }
@@ -178,25 +179,32 @@ export class PuzzleClient {
   }
 
   private throttle(): DownloadResult | null {
-    const last = this.store.lastRequestAt();
-    if (last === null) return null;
-    const lastMs = Date.parse(last);
-    if (Number.isNaN(lastMs)) throw new Error(`stored last request time is not a timestamp: ${last}`);
-    const retryMs = lastMs + MIN_REQUEST_GAP_MS;
-    const remainingMs = retryMs - this.now().getTime();
-    if (remainingMs <= 0) return null;
-    return {
-      ok: false,
-      reason: "throttled",
-      remainingMs,
-      retryAt: new Date(retryMs).toISOString(),
-      timeLeft: formatTimeLeft(remainingMs),
-    };
+    const wait = nextRequestWait(this.store.lastRequestAt(), this.now());
+    if (!wait) return null;
+    return { ok: false, reason: "throttled", ...wait };
   }
 }
 
+export function nextRequestWait(
+  lastRequestAt: string | null,
+  now: Date,
+): { remainingMs: number; retryAt: string; timeLeft: string } | null {
+  if (lastRequestAt === null) return null;
+  const lastMs = Date.parse(lastRequestAt);
+  if (Number.isNaN(lastMs)) throw new Error(`stored last request time is not a timestamp: ${lastRequestAt}`);
+  const retryMs = lastMs + MIN_REQUEST_GAP_MS;
+  const remainingMs = retryMs - now.getTime();
+  if (remainingMs <= 0) return null;
+  return {
+    remainingMs,
+    retryAt: new Date(retryMs).toISOString(),
+    timeLeft: formatTimeLeft(remainingMs),
+  };
+}
+
 /** Unlock is 05:00 UTC on that December day. The month index is 11. */
-function unlockInstant(year: number, day: number): string {
+export function unlocksAt(year: number, day: number): string {
+  assertPuzzleDay(year, day);
   return new Date(Date.UTC(year, 11, day, 5, 0, 0, 0)).toISOString();
 }
 

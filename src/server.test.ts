@@ -1,0 +1,217 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Server } from "node:http";
+import { describe, expect, test } from "vitest";
+import type { AdventHeaders, HttpGet, HttpResponse } from "./download";
+import { createApp } from "./server";
+import { databaseFileName, openStore, type Store } from "./store";
+
+const UNLOCK = "2025-12-03T05:00:00.000Z";
+const SESSION = "cafebabe";
+
+describe("workshop server", () => {
+	test("asks for a session only when the download would be sent", async () => {
+		const http = recorder(async () => ({ status: 200, body: "<article>part one</article>" }));
+		await withServer(UNLOCK, http.get, async ({ base, store }) => {
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "page", part: 1 })).toEqual({
+				status: 200,
+				body: { ok: false, reason: "no-session" },
+			});
+			expect(http.calls).toEqual([]);
+
+			expect((await post(base, "/api/session", { sessionId: "not hex" })).status).toBe(400);
+			expect(store.sessionId()).toBeNull();
+			expect(await post(base, "/api/session", { sessionId: `  ${SESSION}\n` })).toEqual({
+				status: 200,
+				body: { ok: true },
+			});
+
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "page", part: 1 })).toEqual({
+				status: 200,
+				body: { ok: true, text: "<article>part one</article>" },
+			});
+			expect(http.calls).toEqual([
+				{
+					url: "https://adventofcode.com/2025/day/3",
+					headers: {
+						userAgent: expect.any(String),
+						cookie: `session=${SESSION}`,
+					},
+				},
+			]);
+
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.part1).toBe("<article>part one</article>");
+			expect(day.canDownloadPart1).toBe(false);
+			expect(JSON.stringify(day)).not.toContain(SESSION);
+
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "page", part: 1 })).toMatchObject({
+				body: { ok: false, reason: "cached" },
+			});
+			expect(http.calls).toHaveLength(1);
+		});
+	});
+
+	test("before unlock there is a countdown and no download", async () => {
+		const http = recorder();
+		await withServer("2025-12-03T04:59:59.999Z", http.get, async ({ base }) => {
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.locked).toBe(true);
+			expect(day.unlocksAt).toBe(UNLOCK);
+			expect(day.canDownloadPart1).toBe(false);
+			expect(day.canDownloadPart2).toBe(false);
+			expect(day.canDownloadInput).toBe(false);
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "input" })).toEqual({
+				status: 200,
+				body: { ok: false, reason: "locked", unlocksAt: UNLOCK },
+			});
+			expect(http.calls).toEqual([]);
+		});
+	});
+
+	test("a click inside the 15 minute floor reports the time left and does not ask again", async () => {
+		const http = recorder(async () => ({ status: 500, body: "nope" }));
+		await withServer(UNLOCK, http.get, async ({ base, store }) => {
+			store.setSessionId(SESSION);
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "input" })).toMatchObject({
+				body: { ok: false, reason: "http", status: 500 },
+			});
+			const again = await post(base, "/api/download", { year: 2025, day: 1, target: "page", part: 1 });
+			expect(again.body).toMatchObject({ ok: false, reason: "throttled", timeLeft: "15 minutes" });
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day).toMatchObject({ throttle: { timeLeft: "15 minutes" } });
+			expect(http.calls).toHaveLength(1);
+		});
+	});
+
+	test("a later visit reads the store and does not request again", async () => {
+		const http = recorder(async () => ({ status: 200, body: "10\n20\n" }));
+		await withServer(UNLOCK, http.get, async ({ base, store, dir }) => {
+			store.setSessionId(SESSION);
+			await post(base, "/api/download", { year: 2025, day: 3, target: "input" });
+
+			const againHttp = recorder();
+			const reopened = openStore(join(dir, databaseFileName));
+			const server = createApp({
+				store: reopened,
+				http: againHttp.get,
+				now: () => new Date("2025-12-03T06:00:00.000Z"),
+			});
+			const nested = await listen(server);
+			try {
+				const day = await get(nested.base, "/api/day?year=2025&day=3");
+				expect(day.input).toBe("10\n20\n");
+				expect(day.canDownloadInput).toBe(false);
+				expect(againHttp.calls).toEqual([]);
+			} finally {
+				reopened.close();
+				await nested.close();
+			}
+		});
+	});
+
+	test("refuses a day the event did not have", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base }) => {
+			expect((await post(base, "/api/download", { year: 2025, day: 13, target: "input" })).status).toBe(400);
+			const day = await get(base, "/api/day?year=2025&day=12");
+			expect(day.next).toBeNull();
+			expect(day.prev).toEqual({ year: 2025, day: 11 });
+			expect(http.calls).toEqual([]);
+		});
+	});
+
+	test("the page shell contains the session dialog and hides snow when motion is reduced", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base }) => {
+			const html = await fetch(`${base}/`).then((response) => response.text());
+			expect(html).toContain('id="session-dialog"');
+			expect(html).toContain('type="password"');
+			expect(html).not.toContain("Download part");
+			const css = await fetch(`${base}/app.css`).then((response) => response.text());
+			expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+			expect(css).toContain(".snow");
+			expect(http.calls).toEqual([]);
+		});
+	});
+
+	test("uses the dev clock for the day on screen", async () => {
+		const http = recorder();
+		await withServer("2025-12-03T04:00:00.000Z", http.get, async ({ base }) => {
+			const day = await get(base, "/api/day");
+			expect(day).toMatchObject({ year: 2025, day: 3, locked: true });
+		});
+		await withServer("2026-10-29T12:00:00.000Z", http.get, async ({ base }) => {
+			const day = await get(base, "/api/day");
+			expect(day).toMatchObject({ year: 2025, day: 1, locked: false });
+		});
+	});
+});
+
+function recorder(handler: (url: string) => Promise<HttpResponse> = async () => ({ status: 404, body: "" })): {
+	calls: { url: string; headers: AdventHeaders }[];
+	get: HttpGet;
+} {
+	const calls: { url: string; headers: AdventHeaders }[] = [];
+	return {
+		calls,
+		get: async (url, headers) => {
+			calls.push({ url, headers });
+			return handler(url);
+		},
+	};
+}
+
+async function withServer(
+	now: string,
+	http: HttpGet,
+	run: (ctx: { base: string; store: Store; dir: string }) => Promise<void>,
+): Promise<void> {
+	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
+	const store = openStore(join(dir, databaseFileName));
+	const server = createApp({
+		store,
+		http,
+		now: () => new Date(now),
+		publicDir: join(process.cwd(), "public"),
+	});
+	const running = await listen(server);
+	try {
+		await run({ base: running.base, store, dir });
+	} finally {
+		store.close();
+		await running.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+function listen(server: Server): Promise<{ base: string; close: () => Promise<void> }> {
+	return new Promise((resolve) => {
+		server.listen(0, "127.0.0.1", () => {
+			const address = server.address();
+			if (!address || typeof address === "string") throw new Error("no port");
+			resolve({
+				base: `http://127.0.0.1:${address.port}`,
+				close: () =>
+					new Promise((done, reject) => {
+						server.close((error) => (error ? reject(error) : done()));
+					}),
+			});
+		});
+	});
+}
+
+async function post(base: string, path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+	const response = await fetch(`${base}${path}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+async function get(base: string, path: string): Promise<Record<string, unknown>> {
+	const response = await fetch(`${base}${path}`);
+	return (await response.json()) as Record<string, unknown>;
+}

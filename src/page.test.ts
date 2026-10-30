@@ -1,0 +1,305 @@
+import { describe, expect, test } from "vitest";
+import { createSessionPrompt, describeResult, needsSession, render, runDownload } from "../public/app.js";
+
+const unlocked = {
+	year: 2025,
+	day: 3,
+	now: "2025-12-03T05:00:00.000Z",
+	unlocksAt: "2025-12-03T05:00:00.000Z",
+	locked: false,
+	part1: null,
+	part2: null,
+	input: null,
+	canDownloadPart1: true,
+	canDownloadPart2: false,
+	canDownloadInput: true,
+	prev: { year: 2025, day: 2 },
+	next: { year: 2025, day: 4 },
+	throttle: null,
+};
+
+describe("workshop page", () => {
+	test("asks for the session cookie only when a download would send a request", async () => {
+		const asked: string[] = [];
+		const saved: string[] = [];
+		let downloads = 0;
+		const result = await runDownload(io(), prompt(asked, ["  abc123\n"]), { target: "page", part: 1 });
+		expect(result).toEqual({ ok: true, text: "<article>one</article>" });
+		expect(asked).toEqual(["open", "close"]);
+		expect(saved).toEqual(["  abc123\n"]);
+		expect(downloads).toBe(2);
+
+		function io() {
+			return {
+				async download() {
+					downloads += 1;
+					if (downloads === 1) return { ok: false, reason: "no-session" };
+					return { ok: true, text: "<article>one</article>" };
+				},
+				async saveSession(sessionId: string) {
+					saved.push(sessionId);
+					return { ok: true };
+				},
+			};
+		}
+	});
+
+	test("cancel stores nothing and does not send the request", async () => {
+		let downloads = 0;
+		let saves = 0;
+		const result = await runDownload(
+			{
+				async download() {
+					downloads += 1;
+					return { ok: false, reason: "no-session" };
+				},
+				async saveSession() {
+					saves += 1;
+					return { ok: true };
+				},
+			},
+			prompt([], [null]),
+			{ target: "input" },
+		);
+		expect(result).toEqual({ ok: false, reason: "cancelled" });
+		expect(downloads).toBe(1);
+		expect(saves).toBe(0);
+	});
+
+	test("a refused cookie stays in the dialog until a valid one is saved", async () => {
+		const errors: string[] = [];
+		const saved: string[] = [];
+		const result = await runDownload(
+			{
+				async download(target: { target: string }) {
+					saved.push(`download:${target.target}`);
+					if (saved.length === 1) return { ok: false, reason: "no-session" };
+					return { ok: true, text: "10\n" };
+				},
+				async saveSession(sessionId: string) {
+					saved.push(`save:${sessionId}`);
+					if (sessionId === "nope") return { ok: false, message: "session id must be hex" };
+					return { ok: true };
+				},
+			},
+			{
+				open() {},
+				showError(message: string) {
+					errors.push(message);
+				},
+				entry: answers(["nope", "abc"]),
+				close() {},
+			},
+			{ target: "input" },
+		);
+		expect(result).toEqual({ ok: true, text: "10\n" });
+		expect(errors).toEqual(["session id must be hex"]);
+		expect(saved).toEqual(["download:input", "save:nope", "save:abc", "download:input"]);
+	});
+
+	test("locked, cached, and throttled clicks do not ask", async () => {
+		for (const reason of ["locked", "cached", "throttled", "part-2-needs-part-1"] as const) {
+			let opened = false;
+			const result = await runDownload(
+				{
+					async download() {
+						return reason === "throttled"
+							? { ok: false, reason, timeLeft: "5 minutes", remainingMs: 1, retryAt: "2025-12-03T05:15:00.000Z" }
+							: { ok: false, reason, unlocksAt: unlocked.unlocksAt };
+					},
+					async saveSession() {
+						throw new Error("save should not be called");
+					},
+				},
+				{
+					open() {
+						opened = true;
+					},
+					showError() {},
+					async entry() {
+						throw new Error("entry should not be called");
+					},
+					close() {},
+				},
+				{ target: "page", part: 1 },
+			);
+			expect(opened, reason).toBe(false);
+			expect(needsSession(result)).toBe(false);
+		}
+	});
+
+	test("before unlock the page has a countdown and no download", () => {
+		const page = fakeDocument();
+		render(page, {
+			...unlocked,
+			locked: true,
+			canDownloadPart1: false,
+			canDownloadInput: false,
+			now: "2025-12-03T04:00:00.000Z",
+		});
+		expect(targets(page)).toEqual([]);
+		expect(walk(page.getElementById("panel")).find((node) => node.id === "countdown")?.textContent).toBe("Unlocks in 1 hour");
+		expect(page.getElementById("note")?.textContent).toContain(unlocked.unlocksAt);
+	});
+
+	test("after unlock the page offers each download once and shows stored text as text", () => {
+		const page = fakeDocument();
+		render(page, {
+			...unlocked,
+			part1: "<article>not html</article>",
+			canDownloadPart1: false,
+			canDownloadPart2: true,
+		});
+		expect(targets(page)).toEqual(["page:2", "input"]);
+		const stored = walk(page.getElementById("panel")).find((node) => node.textContent === "<article>not html</article>");
+		expect(stored?.textContent).toBe("<article>not html</article>");
+	});
+
+	test("the session dialog returns the cookie on submit and nothing on cancel", async () => {
+		const doc = sessionDocument();
+		const prompt = createSessionPrompt(doc);
+		const pending = prompt.entry();
+		prompt.open();
+		expect(doc.dialog.open).toBe(true);
+		doc.input.value = "abc123";
+		doc.form.emit("submit", { preventDefault() {} });
+		await expect(pending).resolves.toBe("abc123");
+
+		const cancelled = prompt.entry();
+		doc.cancel.emit("click");
+		await expect(cancelled).resolves.toBeNull();
+		expect(doc.dialog.open).toBe(false);
+	});
+
+	test("a throttled result reports the time left", () => {
+		expect(describeResult({ ok: false, reason: "throttled", timeLeft: "5 minutes", remainingMs: 1, retryAt: "" })).toBe(
+			"5 minutes left before the next request.",
+		);
+		expect(describeResult({ ok: false, reason: "cancelled" })).toBe("");
+	});
+});
+
+function sessionDocument() {
+	const form = listener();
+	const dialog = listener();
+	const cancel = listener();
+	const input = { value: "", focus() {} };
+	const error = { textContent: "" };
+	const elements = new Map<string, unknown>([
+		["session-dialog", dialog],
+		["session-input", input],
+		["session-form", form],
+		["session-error", error],
+		["session-cancel", cancel],
+	]);
+	Object.assign(dialog, {
+		open: false,
+		showModal() {
+			dialog.open = true;
+		},
+		close() {
+			dialog.open = false;
+			dialog.emit("close");
+		},
+	});
+	return {
+		getElementById(id: string) {
+			return elements.get(id);
+		},
+		dialog,
+		form,
+		input,
+		cancel,
+	};
+}
+
+function listener() {
+	let handler: ((event: unknown) => void) | null = null;
+	return {
+		open: false,
+		addEventListener(_type: string, fn: (event: unknown) => void) {
+			handler = fn;
+		},
+		removeEventListener(_type: string, fn: (event: unknown) => void) {
+			if (handler === fn) handler = null;
+		},
+		emit(type: string, event?: unknown) {
+			void type;
+			handler?.(event);
+		},
+	};
+}
+
+function prompt(trace: string[], values: Array<string | null>) {
+	return {
+		open() {
+			trace.push("open");
+		},
+		showError() {},
+		entry: answers(values),
+		close() {
+			trace.push("close");
+		},
+	};
+}
+
+function answers(values: Array<string | null>) {
+	const pending = [...values];
+	return () => Promise.resolve(pending.shift() ?? null);
+}
+
+type Node = {
+	id: string;
+	textContent: string;
+	className: string;
+	type: string;
+	disabled: boolean;
+	dataset: Record<string, string>;
+	children: Node[];
+	append: (...nodes: Node[]) => void;
+	replaceChildren: (...nodes: Node[]) => void;
+};
+
+function fakeDocument() {
+	const elements = new Map<string, Node>();
+	const make = (id = ""): Node => {
+		const node: Node = {
+			id,
+			textContent: "",
+			className: "",
+			type: "",
+			disabled: false,
+			dataset: {},
+			children: [],
+			append(...nodes) {
+				this.children.push(...nodes);
+			},
+			replaceChildren(...nodes) {
+				this.children = [...nodes];
+			},
+		};
+		return node;
+	};
+	for (const id of ["title", "year-label", "note", "prev", "next", "panel", "notice"]) {
+		elements.set(id, make(id));
+	}
+	return {
+		getElementById(id: string) {
+			return elements.get(id) ?? null;
+		},
+		createElement() {
+			return make();
+		},
+	};
+}
+
+function targets(page: ReturnType<typeof fakeDocument>): string[] {
+	return walk(page.getElementById("panel"))
+		.filter((node) => node.dataset.target)
+		.map((node) => (node.dataset.part ? `${node.dataset.target}:${node.dataset.part}` : node.dataset.target));
+}
+
+function walk(node: Node | null): Node[] {
+	if (!node) return [];
+	return [node, ...node.children.flatMap((child) => walk(child))];
+}

@@ -10,7 +10,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "types": ["node"],
-    "lib": ["ES2023"]
+    "lib": ["ES2023"],
+    "allowJs": true
   },
   "include": ["src", "vitest.config.ts"]
 }

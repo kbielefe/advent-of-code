@@ -14,4 +14,6 @@ The app GETs a day's page at most once per part and the input at most once. It n
 advent-of-code (https://github.com/kbielefe/advent-of-code) by Karl Bielefeldt <karl.bielefeldt@gmail.com>
 ```
 
-Puzzle text, inputs, examples, fixtures, guesses, generated pictures, and the adventofcode.com session id stay out of git. They live in the local SQLite database `advent.db`. The xAI key is `XAI_API_KEY` in `.env`. The app warns when a guess is already known to be wrong.
+Puzzle text, inputs, examples, fixtures, guesses, generated pictures, and the adventofcode.com session id stay out of git. They live in the local SQLite database `advent.db`. The workshop page asks for the session cookie when a download needs it. The xAI key is `XAI_API_KEY` in `.env`. The app warns when a guess is already known to be wrong.
+
+Run `npm start` and open http://127.0.0.1:4173. `AOC_NOW` set to an ISO time moves the workshop clock, and downloads use that clock.
