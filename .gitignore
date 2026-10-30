@@ -1,4 +1,13 @@
 node_modules
 package-lock.json
 dist
+
+# Local database: puzzle text, inputs, examples, fixtures, pictures, guesses.
 advent.db
+advent.db-*
+
+# Session cookie for adventofcode.com.
+session.cookie
+
+# XAI_API_KEY for the local server.
+.env

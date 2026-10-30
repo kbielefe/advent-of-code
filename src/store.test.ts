@@ -1,0 +1,132 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { databaseFileName, openStore, type Fixture, type Guess, type Page, type Store } from "./store";
+
+const fetchedAt = "2025-12-01T05:00:00.000Z";
+
+describe("local store", () => {
+  test("writes and reads each part's page", () => {
+    withFile((file) => {
+      const pages: Page[] = [
+        { year: 2025, day: 3, part: 1, text: "<article>part one</article>", fetchedAt },
+        { year: 2025, day: 3, part: 2, text: "<article>part two</article>", fetchedAt },
+      ];
+      write(file, (store) => {
+        for (const page of pages) store.putPage(page);
+      });
+      const header = readFileSync(file).subarray(0, 15).toString("utf8");
+      expect(header).toBe("SQLite format 3");
+      read(file, (store) => {
+        expect(store.page(2025, 3, 1)).toEqual(pages[0]);
+        expect(store.page(2025, 3, 2)).toEqual(pages[1]);
+      });
+    });
+  });
+
+  test("keeps the official input and a scratch input as different rows", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        store.putOfficialInput(2025, 1, "10\n20\n");
+        store.putScratchInput(2025, 1, "tiny", "1\n2\n");
+        store.putScratchInput(2025, 1, "tiny", "1\n");
+        store.putScratchInput(2025, 1, "edge", "");
+      });
+      read(file, (store) => {
+        expect(store.inputs(2025, 1)).toEqual([
+          { year: 2025, day: 1, kind: "official", name: null, body: "10\n20\n" },
+          { year: 2025, day: 1, kind: "scratch", name: "edge", body: "" },
+          { year: 2025, day: 1, kind: "scratch", name: "tiny", body: "1\n" },
+        ]);
+      });
+    });
+  });
+
+  test("writes and reads fixtures", () => {
+    const fixtures: Fixture[] = [
+      { year: 2025, day: 1, part: 1, name: "example", input: "1\n2\n", expected: "3" },
+      { year: 2025, day: 1, part: 2, name: "example", input: "1\n2\n", expected: "0" },
+      { year: 2025, day: 1, part: 1, name: "empty", input: "", expected: "0" },
+    ];
+    withFile((file) => {
+      write(file, (store) => {
+        for (const fixture of fixtures) store.putFixture(fixture);
+      });
+      read(file, (store) => {
+        expect(store.fixtures(2025, 1)).toEqual([
+          { year: 2025, day: 1, part: 1, name: "empty", input: "", expected: "0" },
+          { year: 2025, day: 1, part: 1, name: "example", input: "1\n2\n", expected: "3" },
+          { year: 2025, day: 1, part: 2, name: "example", input: "1\n2\n", expected: "0" },
+        ]);
+      });
+    });
+  });
+
+  test("writes and reads guesses and verdicts", () => {
+    const guesses: Guess[] = [
+      { year: 2025, day: 4, part: 1, answer: "10", verdict: "low", recordedAt: "2025-12-04T06:00:00.000Z" },
+      { year: 2025, day: 4, part: 1, answer: "50", verdict: "high", recordedAt: "2025-12-04T06:01:00.000Z" },
+      { year: 2025, day: 4, part: 1, answer: "nope", verdict: "incorrect", recordedAt: "2025-12-04T06:02:00.000Z" },
+      { year: 2025, day: 4, part: 1, answer: "42", verdict: "correct", recordedAt: "2025-12-04T06:03:00.000Z" },
+      { year: 2025, day: 4, part: 2, answer: "7", verdict: "incorrect", recordedAt: "2025-12-04T06:04:00.000Z" },
+    ];
+    withFile((file) => {
+      write(file, (store) => {
+        for (const guess of guesses) store.putGuess(guess);
+      });
+      read(file, (store) => {
+        expect(store.guesses(2025, 4, 1)).toEqual(guesses.slice(0, 4));
+        expect(store.guesses(2025, 4, 2)).toEqual(guesses.slice(4));
+      });
+    });
+  });
+
+  test("remembers the last request time across a restart", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        expect(store.lastRequestAt()).toBeNull();
+        store.setLastRequestAt("2025-12-01T05:00:01.000Z");
+        store.setLastRequestAt("2025-12-01T05:15:01.000Z");
+      });
+      read(file, (store) => {
+        expect(store.lastRequestAt()).toBe("2025-12-01T05:15:01.000Z");
+      });
+    });
+  });
+
+  test("creating the database does not produce a file git would commit", () => {
+    expect(databaseFileName).toBe("advent.db");
+    for (const name of [databaseFileName, `${databaseFileName}-wal`, `${databaseFileName}-shm`, `${databaseFileName}-journal`]) {
+      execFileSync("git", ["check-ignore", "--quiet", name]);
+    }
+  });
+});
+
+function withFile(run: (file: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "aoc-store-"));
+  try {
+    run(join(dir, databaseFileName));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function write(file: string, run: (store: Store) => void): void {
+  const store = openStore(file);
+  try {
+    run(store);
+  } finally {
+    store.close();
+  }
+}
+
+function read(file: string, run: (store: Store) => void): void {
+  const store = openStore(file);
+  try {
+    run(store);
+  } finally {
+    store.close();
+  }
+}

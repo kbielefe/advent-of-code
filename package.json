@@ -1,0 +1,18 @@
+{
+  "name": "advent-of-code",
+  "private": true,
+  "type": "module",
+  "description": "Local Advent of Code runner. TypeScript app, Haskell puzzles, SQLite store.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}
