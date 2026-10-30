@@ -41,7 +41,7 @@ export type Guess = {
   recordedAt: string;
 };
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -96,9 +96,18 @@ CREATE TABLE IF NOT EXISTS last_request (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   at TEXT NOT NULL
 ) STRICT;
+
+-- The adventofcode.com session cookie value. One row.
+CREATE TABLE IF NOT EXISTS session (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  session_id TEXT NOT NULL CHECK (length(session_id) > 0)
+) STRICT;
 `;
 
 const VERDICTS = new Set<Verdict>(["correct", "incorrect", "high", "low"]);
+
+/** Hex value of the adventofcode.com `session` cookie, with no other cookie text. */
+const SESSION_ID = /^[0-9a-fA-F]+$/;
 
 type PageRow = {
   year: number;
@@ -141,11 +150,11 @@ export class Store {
     const db = new DatabaseSync(filename);
     try {
       const version = userVersion(db);
-      if (version !== 0 && version !== SCHEMA_VERSION) {
+      if (version > SCHEMA_VERSION) {
         throw new Error(`advent.db schema version ${version} is not supported`);
       }
       db.exec(SCHEMA);
-      if (version === 0) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      if (version !== SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       return new Store(db);
     } catch (error) {
       db.close();
@@ -285,6 +294,26 @@ export class Store {
       | { at: string }
       | undefined;
     return row?.at ?? null;
+  }
+
+  setSessionId(sessionId: string): void {
+    const value = sessionId.trim();
+    if (!SESSION_ID.test(value)) {
+      throw new Error("session id must be the hex value of the session cookie");
+    }
+    this.db
+      .prepare(
+        `INSERT INTO session (id, session_id) VALUES (1, ?)
+         ON CONFLICT (id) DO UPDATE SET session_id = excluded.session_id`,
+      )
+      .run(value);
+  }
+
+  sessionId(): string | null {
+    const row = this.db.prepare("SELECT session_id FROM session WHERE id = 1").get() as
+      | { session_id: string }
+      | undefined;
+    return row?.session_id ?? null;
   }
 }
 

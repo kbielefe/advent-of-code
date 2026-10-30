@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
 import { databaseFileName, openStore, type Fixture, type Guess, type Page, type Store } from "./store";
 
@@ -93,6 +94,79 @@ describe("local store", () => {
       read(file, (store) => {
         expect(store.lastRequestAt()).toBe("2025-12-01T05:15:01.000Z");
       });
+    });
+  });
+
+  test("remembers the session id across a restart", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        expect(store.sessionId()).toBeNull();
+        store.setSessionId("abc");
+        store.setSessionId("  def456\n");
+      });
+      read(file, (store) => {
+        expect(store.sessionId()).toBe("def456");
+      });
+      const db = new DatabaseSync(file);
+      try {
+        const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
+        expect(version.user_version).toBe(2);
+      } finally {
+        db.close();
+      }
+    });
+  });
+
+  test("rejects a session id that is not hex and keeps the stored one", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        store.setSessionId("aa");
+        for (const bad of ["", "   ", "hello", "abc;drop", "session=abc", "ab cd"]) {
+          expect(() => store.setSessionId(bad), bad).toThrow(/session id/);
+        }
+        expect(store.sessionId()).toBe("aa");
+      });
+    });
+  });
+
+  test("upgrades a version 1 database without dropping stored rows", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 1;
+        CREATE TABLE pages (
+          year INTEGER NOT NULL,
+          day INTEGER NOT NULL,
+          part INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          fetched_at TEXT NOT NULL,
+          PRIMARY KEY (year, day, part)
+        ) STRICT;
+      `);
+      created
+        .prepare(
+          "INSERT INTO pages (year, day, part, text, fetched_at) VALUES (2025, 1, 1, 'page', '2025-12-01T05:00:00.000Z')",
+        )
+        .run();
+      created.close();
+      write(file, (store) => {
+        expect(store.page(2025, 1, 1)?.text).toBe("page");
+        expect(store.sessionId()).toBeNull();
+        store.setSessionId("ff");
+      });
+      read(file, (store) => {
+        expect(store.page(2025, 1, 1)?.text).toBe("page");
+        expect(store.sessionId()).toBe("ff");
+      });
+    });
+  });
+
+  test("refuses a database newer than this code", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec("PRAGMA user_version = 99");
+      created.close();
+      expect(() => openStore(file)).toThrow(/schema version 99/);
     });
   });
 
