@@ -20,4 +20,11 @@ Run `npm start` and open http://127.0.0.1:4173. `AOC_NOW` set to an ISO time mov
 
 ## Haskell
 
-Puzzle code compiles to WebAssembly inside a Podman image. The host needs Podman, and it does not need Nix, GHCup, or `~/.ghc-wasm`. The pinned ghc-wasm-meta commit and the build command are in `haskell/toolchain`. `haskell/compile FILE.hs` writes `FILE.wasm` next to the source.
+Puzzle code compiles to WebAssembly inside a Podman image. The host installs Podman and builds that image. It does not install Nix, GHCup, ghc-wasm-meta, or any other piece of the GHC toolchain, and it does not need a `~/.ghc-wasm` directory. The pinned commit and the build command are in `haskell/toolchain`.
+
+```sh
+haskell/toolchain/build.sh
+haskell/compile haskell/answer/Answer.hs
+```
+
+`haskell/compile FILE.hs` writes `FILE.wasm` next to the source. A file with `foreign export ccall` is linked as a WASI reactor. `Answer.answer` is one such function. Open http://127.0.0.1:4173/haskell after `npm start`. The page loads that wasm file with a WASI shim and shows the function's result.

@@ -246,7 +246,8 @@ h1 {
 	scrollbar-color: var(--color-line) transparent;
 }
 
-#countdown {
+#countdown,
+.answer-value {
 	margin: 0.35rem 0 0.15rem;
 	font-size: var(--text-numeric);
 	font-weight: 600;
@@ -255,6 +256,17 @@ h1 {
 	line-height: 1.25;
 	text-align: center;
 	text-wrap: balance;
+}
+
+.card h2 {
+	margin: 0;
+	font-family: var(--font-reading);
+	font-size: var(--text-label);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	line-height: 1.3;
+	color: var(--color-christmas-green);
+	text-align: center;
 }
 
 .notice,

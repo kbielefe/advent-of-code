@@ -35,11 +35,54 @@ dir=$(dirname "$src")
 base=$(basename "$src")
 out="${base%.hs}.wasm"
 
+# A foreign export is a browser entry point. Link a WASI reactor so the
+# page can call it after initialization. A file with no export stays a
+# WASI command, which is what wasmtime runs.
+exports=$(awk '
+    {
+        line = $0
+        sub(/--.*/, "", line)
+    }
+    line ~ /foreign[[:space:]]+export[[:space:]]+ccall/ {
+        rest = line
+        sub(/.*foreign[[:space:]]+export[[:space:]]+ccall[[:space:]]+/, "", rest)
+        if (substr(rest, 1, 1) == "\"") {
+            name = rest
+            sub(/^"/, "", name)
+            sub(/".*/, "", name)
+        } else {
+            name = rest
+            sub(/[[:space:]].*/, "", name)
+        }
+        if (name != "") print name
+    }
+' "$src")
+
+ghc_flags=
+if [ -n "$exports" ]; then
+    list=hs_init
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        case $name in
+            *[!A-Za-z0-9_]*)
+                echo "export name must be letters, digits, and underscores: $name" >&2
+                exit 2
+                ;;
+        esac
+        list="$list,--export=$name"
+    done << EOF
+$exports
+EOF
+    # GHC 9.14 still requires Main.main, so a reactor module cannot be Main.
+    ghc_flags="-no-hs-main -optl-mexec-model=reactor -optl-Wl,--export=$list"
+fi
+
+# shellcheck disable=SC2086
 podman run --rm --network=none \
     -v "$dir:/work:Z" \
     -w /work \
     "$image" \
-    wasm32-wasi-ghc -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"
+    wasm32-wasi-ghc $ghc_flags -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"
 
 test -s "$dir/$out"
 echo "$dir/$out"

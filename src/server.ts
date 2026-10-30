@@ -13,12 +13,16 @@ const STATIC: Record<string, string> = {
   "/index.html": "index.html",
   "/app.css": "app.css",
   "/app.js": "app.js",
+  "/haskell": "haskell.html",
+  "/haskell.html": "haskell.html",
+  "/haskell.js": "haskell.js",
 };
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
 };
 
 export type DayState = {
@@ -49,9 +53,11 @@ export function createApp(options: AppOptions): Server {
   const now = options.now ?? (() => new Date());
   const client = new PuzzleClient(options.store, options.http ?? nodeTransport(), now);
   const publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
+  const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
+  const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -65,6 +71,8 @@ async function handle(
   client: PuzzleClient,
   now: () => Date,
   publicDir: string,
+  wasiDir: string,
+  answerWasm: string,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (req.method === "GET" && url.pathname === "/api/day") {
@@ -92,6 +100,19 @@ async function handle(
     }
     const result = await download(client, when.year, when.day, target, field(body, "part"));
     sendJson(res, 200, result);
+    return;
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/wasi/")) {
+    const name = url.pathname.slice("/wasi/".length);
+    if (!/^[a-z0-9_]+\.js$/.test(name)) {
+      sendJson(res, 404, { ok: false, message: "Not found." });
+      return;
+    }
+    await sendFile(res, wasiDir, name);
+    return;
+  }
+  if (req.method === "GET" && url.pathname === "/answer.wasm") {
+    await sendFile(res, answerWasm, "");
     return;
   }
   if (req.method === "GET" && STATIC[url.pathname]) {
@@ -185,14 +206,25 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 async function sendFile(res: ServerResponse, publicDir: string, name: string): Promise<void> {
-  const file = normalize(join(publicDir, name));
-  if (!file.startsWith(normalize(publicDir + sep)) && file !== normalize(publicDir)) {
+  const root = normalize(publicDir);
+  const file = name === "" ? root : normalize(join(publicDir, name));
+  if (file !== root && !file.startsWith(root.endsWith(sep) ? root : root + sep)) {
     sendJson(res, 404, { ok: false, message: "Not found." });
     return;
   }
-  const body = await readFile(file);
+  let body: Buffer;
+  try {
+    body = await readFile(file);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code === "ENOENT") {
+      sendJson(res, 404, { ok: false, message: "Not found." });
+      return;
+    }
+    throw error;
+  }
   res.writeHead(200, {
-    "content-type": TYPES[extname(name)] ?? "application/octet-stream",
+    "content-type": TYPES[extname(file)] ?? "application/octet-stream",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
   });

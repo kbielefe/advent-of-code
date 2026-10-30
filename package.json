@@ -15,5 +15,8 @@
     "@types/node": "^24.10.0",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0"
+  },
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "^0.4.2"
   }
 }

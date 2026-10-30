@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import { describe, expect, test } from "vitest";
 import type { AdventHeaders, HttpGet, HttpResponse } from "./download";
+import { ensureAnswerWasm } from "./answer-wasm";
 import { createApp } from "./server";
 import { databaseFileName, openStore, type Store } from "./store";
 
@@ -136,6 +137,30 @@ describe("workshop server", () => {
 			const day = await get(base, "/api/day?year=2025&day=12");
 			expect(day.next).toBeNull();
 			expect(day.prev).toEqual({ year: 2025, day: 11 });
+			expect(http.calls).toEqual([]);
+		});
+	});
+
+	test("the haskell page loads the wasm artifact with the WASI shim", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base }) => {
+			const html = await fetch(`${base}/haskell`).then((response) => response.text());
+			expect(html).toContain('id="result"');
+			expect(html).toContain("@bjorn3/browser_wasi_shim");
+			expect(html).toContain("/haskell.js");
+			const shim = await fetch(`${base}/wasi/index.js`);
+			expect(shim.status).toBe(200);
+			expect(shim.headers.get("content-type")).toContain("javascript");
+			expect(await shim.text()).toContain("WASI");
+			expect((await fetch(`${base}/wasi/../package.json`)).status).toBe(404);
+			expect((await fetch(`${base}/wasi/not-a-module.js`)).status).toBe(404);
+
+			ensureAnswerWasm();
+			const wasm = await fetch(`${base}/answer.wasm`);
+			expect(wasm.status).toBe(200);
+			expect(wasm.headers.get("content-type")).toBe("application/wasm");
+			const bytes = new Uint8Array(await wasm.arrayBuffer());
+			expect(Buffer.from(bytes.subarray(0, 4)).toString("utf8")).toBe("\0asm");
 			expect(http.calls).toEqual([]);
 		});
 	});
