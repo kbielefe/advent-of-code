@@ -165,6 +165,26 @@ describe("workshop server", () => {
 		});
 	});
 
+	test("the grid page plays a shared scene and keeps snow off when motion is reduced", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base }) => {
+			const html = await fetch(`${base}/grid`).then((response) => response.text());
+			expect(html).toContain('id="grid"');
+			expect(html).toContain('id="snow"');
+			expect(html).toContain('src="/grid-demo.js"');
+			const module = await fetch(`${base}/grid.js`).then((response) => response.text());
+			expect(module).toContain("export function mountGrid");
+			expect(module).toContain("prefers-reduced-motion: reduce");
+			const demo = await fetch(`${base}/grid-demo.js`).then((response) => response.text());
+			expect(demo).toContain('from "./grid.js"');
+			expect(demo).toContain("prefersReducedMotion");
+			const css = await fetch(`${base}/app.css`).then((response) => response.text());
+			expect(css).toContain(".grid-cell.is-marked");
+			expect(css).toContain(".snow");
+			expect(http.calls).toEqual([]);
+		});
+	});
+
 	test("the page shell contains the session dialog and hides snow when motion is reduced", async () => {
 		const http = recorder();
 		await withServer(UNLOCK, http.get, async ({ base }) => {
@@ -175,6 +195,8 @@ describe("workshop server", () => {
 			const css = await fetch(`${base}/app.css`).then((response) => response.text());
 			expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 			expect(css).toContain(".snow");
+			const snow = await fetch(`${base}/snow.js`).then((response) => response.text());
+			expect(snow).toContain("export function renderSnow");
 			expect(http.calls).toEqual([]);
 		});
 	});

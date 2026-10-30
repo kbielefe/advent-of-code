@@ -16,6 +16,11 @@ const STATIC: Record<string, string> = {
   "/haskell": "haskell.html",
   "/haskell.html": "haskell.html",
   "/haskell.js": "haskell.js",
+  "/snow.js": "snow.js",
+  "/grid": "grid.html",
+  "/grid.html": "grid.html",
+  "/grid.js": "grid.js",
+  "/grid-demo.js": "grid-demo.js",
 };
 
 const TYPES: Record<string, string> = {
