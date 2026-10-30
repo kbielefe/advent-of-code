@@ -8,3 +8,6 @@ advent.db-*
 
 # XAI_API_KEY for the local server.
 .env
+
+# Wasm written by haskell/compile.
+*.wasm

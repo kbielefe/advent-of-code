@@ -1,0 +1,45 @@
+#!/bin/sh
+# Compile one Haskell file to wasm with the pinned Podman image.
+# Usage: haskell/compile FILE.hs
+# Writes FILE.wasm in the same directory.
+set -eu
+root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
+rev=$(awk 'NR==1 { print; exit }' "$root/haskell/toolchain/REVISION")
+image="localhost/aoc-ghc-wasm:$rev"
+
+if [ "$#" -ne 1 ]; then
+    echo "usage: haskell/compile FILE.hs" >&2
+    exit 2
+fi
+
+src=$(CDPATH= cd "$(dirname "$1")" && pwd)/$(basename "$1")
+case "$src" in
+    *.hs) ;;
+    *)
+        echo "not a Haskell file: $1" >&2
+        exit 2
+        ;;
+esac
+if [ ! -f "$src" ]; then
+    echo "no such file: $src" >&2
+    exit 2
+fi
+
+if ! podman image exists "$image"; then
+    echo "missing image $image" >&2
+    echo "build it with: $root/haskell/toolchain/build.sh" >&2
+    exit 1
+fi
+
+dir=$(dirname "$src")
+base=$(basename "$src")
+out="${base%.hs}.wasm"
+
+podman run --rm --network=none \
+    -v "$dir:/work:Z" \
+    -w /work \
+    "$image" \
+    wasm32-wasi-ghc -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"
+
+test -s "$dir/$out"
+echo "$dir/$out"

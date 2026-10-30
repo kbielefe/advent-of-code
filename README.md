@@ -17,3 +17,7 @@ advent-of-code (https://github.com/kbielefe/advent-of-code) by Karl Bielefeldt <
 Puzzle text, inputs, examples, fixtures, guesses, generated pictures, and the adventofcode.com session id stay out of git. They live in the local SQLite database `advent.db`. The workshop page asks for the session cookie when a download needs it. The xAI key is `XAI_API_KEY` in `.env`. The app warns when a guess is already known to be wrong.
 
 Run `npm start` and open http://127.0.0.1:4173. `AOC_NOW` set to an ISO time moves the workshop clock, and downloads use that clock.
+
+## Haskell
+
+Puzzle code compiles to WebAssembly inside a Podman image. The host needs Podman, and it does not need Nix, GHCup, or `~/.ghc-wasm`. The pinned ghc-wasm-meta commit and the build command are in `haskell/toolchain`. `haskell/compile FILE.hs` writes `FILE.wasm` next to the source.
