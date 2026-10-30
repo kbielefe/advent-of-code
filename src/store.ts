@@ -41,7 +41,7 @@ export type Guess = {
   recordedAt: string;
 };
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS guesses (
 CREATE TABLE IF NOT EXISTS last_request (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   at TEXT NOT NULL
+) STRICT;
+
+-- Set only when adventofcode.com names a wait. A normal GET does not write this row.
+CREATE TABLE IF NOT EXISTS server_wait (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  retry_at TEXT NOT NULL
 ) STRICT;
 
 -- The adventofcode.com session cookie value. One row.
@@ -294,6 +300,27 @@ export class Store {
       | { at: string }
       | undefined;
     return row?.at ?? null;
+  }
+
+  setRetryAt(at: string): void {
+    if (Number.isNaN(Date.parse(at))) throw new Error(`retry time is not a timestamp: ${at}`);
+    this.db
+      .prepare(
+        `INSERT INTO server_wait (id, retry_at) VALUES (1, ?)
+         ON CONFLICT (id) DO UPDATE SET retry_at = excluded.retry_at`,
+      )
+      .run(at);
+  }
+
+  retryAt(): string | null {
+    const row = this.db.prepare("SELECT retry_at FROM server_wait WHERE id = 1").get() as
+      | { retry_at: string }
+      | undefined;
+    return row?.retry_at ?? null;
+  }
+
+  clearRetryAt(): void {
+    this.db.prepare("DELETE FROM server_wait WHERE id = 1").run();
   }
 
   setSessionId(sessionId: string): void {

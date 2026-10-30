@@ -70,17 +70,35 @@ describe("workshop server", () => {
 		});
 	});
 
-	test("a click inside the 15 minute floor reports the time left and does not ask again", async () => {
-		const http = recorder(async () => ({ status: 500, body: "nope" }));
+	test("the part page and the input can be downloaded together", async () => {
+		const http = recorder(async (url) => ({ status: 200, body: url.endsWith("/input") ? "10\n" : "<article>part one</article>" }));
+		await withServer(UNLOCK, http.get, async ({ base, store }) => {
+			store.setSessionId(SESSION);
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "page", part: 1 })).toMatchObject({
+				body: { ok: true },
+			});
+			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "input" })).toMatchObject({
+				body: { ok: true, text: "10\n" },
+			});
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.throttle).toBeNull();
+			expect(day.part1).toBe("<article>part one</article>");
+			expect(day.input).toBe("10\n");
+			expect(http.calls).toHaveLength(2);
+		});
+	});
+
+	test("a 429 with Retry-After reports the time left and does not ask again", async () => {
+		const http = recorder(async () => ({ status: 429, body: "slow down", headers: { "Retry-After": "120" } }));
 		await withServer(UNLOCK, http.get, async ({ base, store }) => {
 			store.setSessionId(SESSION);
 			expect(await post(base, "/api/download", { year: 2025, day: 3, target: "input" })).toMatchObject({
-				body: { ok: false, reason: "http", status: 500 },
+				body: { ok: false, reason: "throttled", timeLeft: "2 minutes" },
 			});
 			const again = await post(base, "/api/download", { year: 2025, day: 1, target: "page", part: 1 });
-			expect(again.body).toMatchObject({ ok: false, reason: "throttled", timeLeft: "15 minutes" });
+			expect(again.body).toMatchObject({ ok: false, reason: "throttled", timeLeft: "2 minutes" });
 			const day = await get(base, "/api/day?year=2025&day=3");
-			expect(day).toMatchObject({ throttle: { timeLeft: "15 minutes" } });
+			expect(day).toMatchObject({ throttle: { timeLeft: "2 minutes" } });
 			expect(http.calls).toHaveLength(1);
 		});
 	});

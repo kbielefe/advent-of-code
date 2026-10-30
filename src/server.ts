@@ -124,7 +124,7 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     canDownloadInput: !locked && input === null,
     prev: adjacent(when.year, when.day, -1),
     next: adjacent(when.year, when.day, 1),
-    throttle: nextRequestWait(store.lastRequestAt(), now),
+    throttle: nextRequestWait(store.retryAt(), now),
   };
 }
 

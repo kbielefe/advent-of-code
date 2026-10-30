@@ -97,6 +97,20 @@ describe("local store", () => {
     });
   });
 
+  test("remembers a server retry time across a restart", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        expect(store.retryAt()).toBeNull();
+        store.setRetryAt("2025-12-01T05:02:00.000Z");
+      });
+      read(file, (store) => {
+        expect(store.retryAt()).toBe("2025-12-01T05:02:00.000Z");
+        store.clearRetryAt();
+        expect(store.retryAt()).toBeNull();
+      });
+    });
+  });
+
   test("remembers the session id across a restart", () => {
     withFile((file) => {
       write(file, (store) => {
@@ -110,7 +124,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(2);
+        expect(version.user_version).toBe(3);
       } finally {
         db.close();
       }

@@ -8,7 +8,7 @@ The `2015`–`2024` directories are Scala solutions kept as history. The local a
 
 This repo follows the [automation guidelines](https://www.reddit.com/r/adventofcode/wiki/faqs/automation) on the [/r/adventofcode](https://www.reddit.com/r/adventofcode) community wiki.
 
-The app GETs a day's page at most once per part and the input at most once. It never submits and it calls no other adventofcode.com path. At least 15 minutes pass between requests, a failed request counts, and there is no automatic retry. The User-Agent names Karl and this tool:
+The app GETs a day's page at most once per part and the input at most once. It never submits and it calls no other adventofcode.com path, including leaderboards. Those two GETs are not spaced by a timer, so a part page and that day's input can be fetched together. There is no automatic retry. A 429, a `Retry-After` header, or a `RateLimit` header that says the quota is spent is honored, and that wait survives a restart. The once-every-15-minutes figure in the wiki is the private-leaderboard API's own limit. The User-Agent names Karl and this tool:
 
 ```
 advent-of-code (https://github.com/kbielefe/advent-of-code) by Karl Bielefeldt <karl.bielefeldt@gmail.com>

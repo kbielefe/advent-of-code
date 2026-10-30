@@ -4,12 +4,14 @@ import { type Part, type Store } from "./store";
 export const USER_AGENT =
   "advent-of-code (https://github.com/kbielefe/advent-of-code) by Karl Bielefeldt <karl.bielefeldt@gmail.com>";
 
-/** One adventofcode.com request every 15 minutes. A failure counts. There is no retry. */
-export const MIN_REQUEST_GAP_MS = 15 * 60 * 1000;
-
+/**
+ * No local timer between requests. A 429 or a rate-limit header can name a wait.
+ * Nothing is retried by itself. The 15-minute figure belongs to the leaderboard API, which this client does not call.
+ */
 export type HttpResponse = {
   status: number;
   body: string;
+  headers?: Record<string, string>;
 };
 
 export type AdventHeaders = {
@@ -27,7 +29,7 @@ export type FetchLike = (
     redirect: "manual";
     headers: { "User-Agent": string; Cookie: string };
   },
-) => Promise<{ status: number; text(): Promise<string> }>;
+) => Promise<{ status: number; text(): Promise<string>; headers?: { get(name: string): string | null } }>;
 
 export type DownloadResult =
   | { ok: true; text: string }
@@ -98,7 +100,7 @@ export function nodeTransport(fetchImpl: FetchLike = globalThis.fetch): HttpGet 
         Cookie: headers.cookie,
       },
     });
-    return { status: response.status, body: await response.text() };
+    return { status: response.status, body: await response.text(), headers: rateLimitHeaders(response.headers) };
   };
 }
 
@@ -139,8 +141,14 @@ export class PuzzleClient {
       return { ok: false, reason: "network", message };
     }
 
-    if (response.status !== 200) return { ok: false, reason: "http", status: response.status };
+    if (response.status !== 200) {
+      this.rememberServerWait(response.headers);
+      const limited = this.throttle();
+      if (limited) return limited;
+      return { ok: false, reason: "http", status: response.status };
+    }
 
+    this.store.clearRetryAt();
     if (target.kind === "page") {
       this.store.putPage({ year, day, part: target.part, text: response.body, fetchedAt });
     } else {
@@ -178,21 +186,30 @@ export class PuzzleClient {
     return this.store.inputs(year, day).some((input) => input.kind === "official");
   }
 
+  /** Keep the later deadline. A second 429 must not shorten a wait the server already asked for. */
+  private rememberServerWait(headers: Record<string, string> | undefined): void {
+    const retryAt = serverRetryAt(headers, this.now());
+    if (retryAt === null) return;
+    const existing = this.store.retryAt();
+    if (existing !== null && Date.parse(existing) > Date.parse(retryAt)) return;
+    this.store.setRetryAt(retryAt);
+  }
+
   private throttle(): DownloadResult | null {
-    const wait = nextRequestWait(this.store.lastRequestAt(), this.now());
+    const wait = nextRequestWait(this.store.retryAt(), this.now());
     if (!wait) return null;
     return { ok: false, reason: "throttled", ...wait };
   }
 }
 
+/** Wait only until the instant the server named. A past instant is not a wait. */
 export function nextRequestWait(
-  lastRequestAt: string | null,
+  retryAt: string | null,
   now: Date,
 ): { remainingMs: number; retryAt: string; timeLeft: string } | null {
-  if (lastRequestAt === null) return null;
-  const lastMs = Date.parse(lastRequestAt);
-  if (Number.isNaN(lastMs)) throw new Error(`stored last request time is not a timestamp: ${lastRequestAt}`);
-  const retryMs = lastMs + MIN_REQUEST_GAP_MS;
+  if (retryAt === null) return null;
+  const retryMs = Date.parse(retryAt);
+  if (Number.isNaN(retryMs)) throw new Error(`stored retry time is not a timestamp: ${retryAt}`);
   const remainingMs = retryMs - now.getTime();
   if (remainingMs <= 0) return null;
   return {
@@ -200,6 +217,97 @@ export function nextRequestWait(
     retryAt: new Date(retryMs).toISOString(),
     timeLeft: formatTimeLeft(remainingMs),
   };
+}
+
+const RATE_LIMIT_HEADER_NAMES = ["retry-after", "ratelimit"];
+
+function rateLimitHeaders(headers: { get(name: string): string | null } | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!headers) return out;
+  for (const name of RATE_LIMIT_HEADER_NAMES) {
+    const value = headers.get(name);
+    if (value) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * The instant this client may send again, from Retry-After or from a RateLimit policy whose remaining count is 0.
+ * Retry-After is a delay in seconds or an HTTP date. RateLimit `t` is seconds until that policy's window resets.
+ */
+export function serverRetryAt(headers: Record<string, string> | undefined, now: Date): string | null {
+  if (!headers) return null;
+  const times: number[] = [];
+  const retryAfter = headerValue(headers, "retry-after");
+  if (retryAfter !== undefined) {
+    const ms = parseRetryAfter(retryAfter, now);
+    if (ms !== null) times.push(ms);
+  }
+  const rateLimit = headerValue(headers, "ratelimit");
+  if (rateLimit !== undefined) {
+    const ms = parseSpentRateLimit(rateLimit, now);
+    if (ms !== null) times.push(ms);
+  }
+  if (times.length === 0) return null;
+  const retryMs = Math.max(...times);
+  if (retryMs <= now.getTime()) return null;
+  return new Date(retryMs).toISOString();
+}
+
+function headerValue(headers: Record<string, string>, name: string): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === name) return value;
+  }
+  return undefined;
+}
+
+function parseRetryAfter(value: string, now: Date): number | null {
+  const text = value.trim();
+  if (/^\d+$/.test(text)) {
+    const seconds = Number(text);
+    if (seconds === 0) return null;
+    return now.getTime() + seconds * 1000;
+  }
+  const date = Date.parse(text);
+  if (Number.isNaN(date)) return null;
+  return date;
+}
+
+/** `t` is a wait only when that policy's remaining count is 0. A policy with requests left is not a wait. */
+function parseSpentRateLimit(value: string, now: Date): number | null {
+  let latest: number | null = null;
+  for (const policy of splitRateLimitPolicies(value)) {
+    const remaining = /(?:^|[;,])\s*r\s*=\s*(\d+)/i.exec(policy);
+    if (!remaining || Number(remaining[1]) > 0) continue;
+    const reset = /(?:^|[;,])\s*t\s*=\s*(\d+)/i.exec(policy);
+    if (!reset) continue;
+    const seconds = Number(reset[1]);
+    if (seconds === 0) continue;
+    const ms = now.getTime() + seconds * 1000;
+    if (latest === null || ms > latest) latest = ms;
+  }
+  return latest;
+}
+
+function splitRateLimitPolicies(value: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const char of value) {
+    if (char === '"') {
+      quoted = !quoted;
+      current += char;
+      continue;
+    }
+    if (char === "," && !quoted) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  parts.push(current);
+  return parts;
 }
 
 /** Unlock is 05:00 UTC on that December day. The month index is 11. */

@@ -9,6 +9,7 @@ import {
   assertAllowedRequest,
   nodeTransport,
   puzzleUrl,
+  serverRetryAt,
   type AdventHeaders,
   type FetchLike,
   type HttpGet,
@@ -57,15 +58,11 @@ describe("puzzle download", () => {
 
   test("downloads part 2 from the same path only after part 1 is stored", async () => {
     const http = recorder(async () => ({ status: 200, body: "<article>both parts</article>" }));
-    let now = Date.parse(UNLOCK);
     await withStore(async (store) => {
       store.setSessionId(SESSION);
-      const client = new PuzzleClient(store, http.get, () => new Date(now));
+      const client = new PuzzleClient(store, http.get, () => new Date(UNLOCK));
       expect(await client.downloadPage(2025, 3, 2)).toEqual({ ok: false, reason: "part-2-needs-part-1" });
       expect(await client.downloadPage(2025, 3, 1)).toMatchObject({ ok: true });
-      now += 60_000;
-      expect(await client.downloadPage(2025, 3, 2)).toMatchObject({ ok: false, reason: "throttled" });
-      now += 15 * 60 * 1000;
       expect(await client.downloadPage(2025, 3, 2)).toEqual({ ok: true, text: "<article>both parts</article>" });
       expect(store.page(2025, 3, 2)?.part).toBe(2);
     });
@@ -88,100 +85,136 @@ describe("puzzle download", () => {
     expect(http.calls.map((call) => call.url)).toEqual(["https://adventofcode.com/2025/day/3/input"]);
   });
 
-  test("does not fetch a stored page or input again", async () => {
+  test("downloads the part 1 page and the input with no wait between them", async () => {
     const http = recorder(async (url) => ({ status: 200, body: url.endsWith("/input") ? "10\n" : "<article></article>" }));
-    let now = Date.parse(UNLOCK);
     await withStore(async (store) => {
       store.setSessionId(SESSION);
-      const client = new PuzzleClient(store, http.get, () => new Date(now));
+      const client = new PuzzleClient(store, http.get, () => new Date(UNLOCK));
       expect(await client.downloadPage(2025, 3, 1)).toMatchObject({ ok: true });
-      now += 15 * 60 * 1000;
-      expect(await client.downloadInput(2025, 3)).toMatchObject({ ok: true });
-      now += 15 * 60 * 1000;
+      expect(await client.downloadInput(2025, 3)).toEqual({ ok: true, text: "10\n" });
+      expect(store.retryAt()).toBeNull();
       expect(await client.downloadPage(2025, 3, 1)).toEqual({ ok: false, reason: "cached" });
       expect(await client.downloadInput(2025, 3)).toEqual({ ok: false, reason: "cached" });
-      expect(store.lastRequestAt()).toBe(new Date(Date.parse(UNLOCK) + 15 * 60 * 1000).toISOString());
+      expect(store.lastRequestAt()).toBe(UNLOCK);
     });
-    expect(http.calls).toHaveLength(2);
+    expect(http.calls.map((call) => call.url)).toEqual([
+      "https://adventofcode.com/2025/day/3",
+      "https://adventofcode.com/2025/day/3/input",
+    ]);
   });
 
-  test("refuses a second request inside 15 minutes, including after a failure, and reports the time left", async () => {
+  test("a 500 or a thrown request does not start a wait", async () => {
     const http = recorder(async () => ({ status: 500, body: "nope" }));
-    let now = Date.parse(UNLOCK);
     await withStore(async (store) => {
       store.setSessionId(SESSION);
-      const client = new PuzzleClient(store, http.get, () => new Date(now));
+      const client = new PuzzleClient(store, http.get, () => new Date(UNLOCK));
       expect(await client.downloadPage(2025, 3, 1)).toEqual({ ok: false, reason: "http", status: 500 });
       expect(store.page(2025, 3, 1)).toBeNull();
-      expect(store.lastRequestAt()).toBe(UNLOCK);
-
-      now += 10 * 60 * 1000;
-      expect(await client.downloadInput(2025, 1)).toEqual({
-        ok: false,
-        reason: "throttled",
-        remainingMs: 5 * 60 * 1000,
-        retryAt: "2025-12-03T05:15:00.000Z",
-        timeLeft: "5 minutes",
-      });
-
-      now = Date.parse("2025-12-03T05:14:59.999Z");
-      const almost = await client.downloadPage(2025, 1, 1);
-      expect(almost).toMatchObject({ ok: false, reason: "throttled", timeLeft: "1 second" });
-
-      now = Date.parse("2025-12-03T05:15:00.000Z");
-      http.handler = async () => ({ status: 200, body: "<article>later</article>" });
-      expect(await client.downloadPage(2025, 3, 1)).toEqual({ ok: true, text: "<article>later</article>" });
-    });
-    expect(http.calls).toHaveLength(2);
-  });
-
-  test("a thrown request counts toward the 15 minute floor", async () => {
-    const http = recorder(async () => {
-      throw new Error("socket hang up");
-    });
-    let now = Date.parse(UNLOCK);
-    await withStore(async (store) => {
-      store.setSessionId(SESSION);
-      const client = new PuzzleClient(store, http.get, () => new Date(now));
+      expect(store.retryAt()).toBeNull();
+      http.handler = async () => {
+        throw new Error("socket hang up");
+      };
       expect(await client.downloadInput(2025, 3)).toEqual({
         ok: false,
         reason: "network",
         message: "socket hang up",
       });
-      expect(store.inputs(2025, 3)).toEqual([]);
-      now += 1_000;
+      expect(store.retryAt()).toBeNull();
+      http.handler = async () => ({ status: 200, body: "10\n" });
+      expect(await client.downloadInput(2025, 3)).toEqual({ ok: true, text: "10\n" });
+    });
+    expect(http.calls).toHaveLength(3);
+  });
+
+  test("a 429 with Retry-After waits until that time and reports the time left", async () => {
+    const http = recorder(async () => ({ status: 429, body: "slow down", headers: { "Retry-After": "120" } }));
+    let now = Date.parse(UNLOCK);
+    await withStore(async (store) => {
+      store.setSessionId(SESSION);
+      const client = new PuzzleClient(store, http.get, () => new Date(now));
+      expect(await client.downloadPage(2025, 3, 1)).toEqual({
+        ok: false,
+        reason: "throttled",
+        remainingMs: 120_000,
+        retryAt: "2025-12-03T05:02:00.000Z",
+        timeLeft: "2 minutes",
+      });
+      expect(store.page(2025, 3, 1)).toBeNull();
+
+      now += 60_000;
+      expect(await client.downloadInput(2025, 3)).toEqual({
+        ok: false,
+        reason: "throttled",
+        remainingMs: 60_000,
+        retryAt: "2025-12-03T05:02:00.000Z",
+        timeLeft: "1 minute",
+      });
+
+      now = Date.parse("2025-12-03T05:01:59.999Z");
+      expect(await client.downloadPage(2025, 3, 1)).toMatchObject({ ok: false, reason: "throttled", timeLeft: "1 second" });
+
+      now = Date.parse("2025-12-03T05:02:00.000Z");
+      http.handler = async () => ({ status: 200, body: "<article>later</article>" });
+      expect(await client.downloadPage(2025, 3, 1)).toEqual({ ok: true, text: "<article>later</article>" });
+      expect(store.retryAt()).toBeNull();
+    });
+    expect(http.calls).toHaveLength(2);
+  });
+
+  test("a 429 with no usable header can be tried again, and a spent RateLimit quota is a wait", async () => {
+    const http = recorder(async () => ({ status: 429, body: "slow down" }));
+    await withStore(async (store) => {
+      store.setSessionId(SESSION);
+      const client = new PuzzleClient(store, http.get, () => new Date(UNLOCK));
+      expect(await client.downloadInput(2025, 3)).toEqual({ ok: false, reason: "http", status: 429 });
+      http.handler = async () => ({
+        status: 429,
+        body: "slow down",
+        headers: { RateLimit: '"default";r=0;t=30, "spare";r=4;t=90' },
+      });
       expect(await client.downloadInput(2025, 3)).toMatchObject({
         ok: false,
         reason: "throttled",
-        timeLeft: "14 minutes 59 seconds",
+        retryAt: "2025-12-03T05:00:30.000Z",
+        timeLeft: "30 seconds",
       });
+      expect(serverRetryAt({ "Retry-After": "Wed, 03 Dec 2025 05:01:00 GMT", ratelimit: '"default";r=0;t=30' }, new Date(UNLOCK))).toBe(
+        "2025-12-03T05:01:00.000Z",
+      );
+      expect(serverRetryAt({ "retry-after": "0" }, new Date(UNLOCK))).toBeNull();
+      expect(serverRetryAt({ ratelimit: '"default";r=2;t=30' }, new Date(UNLOCK))).toBeNull();
+      expect(serverRetryAt({ "retry-after": "not a date" }, new Date(UNLOCK))).toBeNull();
     });
-    expect(http.calls).toHaveLength(1);
+    expect(http.calls).toHaveLength(2);
   });
 
-  test("the last request time survives a restart", async () => {
+  test("a server wait survives a restart", async () => {
     const dir = mkdtempSync(join(tmpdir(), "aoc-download-"));
     const file = join(dir, databaseFileName);
-    const http = recorder();
+    const http = recorder(async () => ({ status: 429, body: "slow down", headers: { "Retry-After": "120" } }));
     try {
       const first = openStore(file);
       try {
         first.setSessionId(SESSION);
         const client = new PuzzleClient(first, http.get, () => new Date(UNLOCK));
-        expect(await client.downloadPage(2025, 3, 1)).toMatchObject({ ok: false, reason: "http" });
+        expect(await client.downloadPage(2025, 3, 1)).toMatchObject({
+          ok: false,
+          reason: "throttled",
+          retryAt: "2025-12-03T05:02:00.000Z",
+        });
       } finally {
         first.close();
       }
 
       const second = openStore(file);
       try {
-        const again = new PuzzleClient(second, http.get, () => new Date("2025-12-03T05:10:00.000Z"));
+        const again = new PuzzleClient(second, http.get, () => new Date("2025-12-03T05:01:00.000Z"));
         expect(await again.downloadPage(2025, 3, 1)).toEqual({
           ok: false,
           reason: "throttled",
-          remainingMs: 5 * 60 * 1000,
-          retryAt: "2025-12-03T05:15:00.000Z",
-          timeLeft: "5 minutes",
+          remainingMs: 60_000,
+          retryAt: "2025-12-03T05:02:00.000Z",
+          timeLeft: "1 minute",
         });
         expect(second.lastRequestAt()).toBe(UNLOCK);
       } finally {
@@ -204,15 +237,15 @@ describe("puzzle download", () => {
     expect(http.calls).toEqual([]);
   });
 
-  test("a click inside the 15 minute floor does not ask for a session", async () => {
+  test("a click during a server wait does not ask for a session", async () => {
     const http = recorder();
     await withStore(async (store) => {
-      store.setLastRequestAt(UNLOCK);
-      const client = new PuzzleClient(store, http.get, () => new Date("2025-12-03T05:10:00.000Z"));
+      store.setRetryAt("2025-12-03T05:02:00.000Z");
+      const client = new PuzzleClient(store, http.get, () => new Date("2025-12-03T05:01:00.000Z"));
       expect(await client.downloadInput(2025, 3)).toMatchObject({
         ok: false,
         reason: "throttled",
-        timeLeft: "5 minutes",
+        timeLeft: "1 minute",
       });
       expect(store.sessionId()).toBeNull();
     });
@@ -276,12 +309,17 @@ describe("puzzle download", () => {
     const calls: Array<{ url: string; init: Parameters<FetchLike>[1] }> = [];
     const fetchImpl: FetchLike = async (url, init) => {
       calls.push({ url, init });
-      return { status: 302, text: async () => "" };
+      return {
+        status: 302,
+        text: async () => "",
+        headers: { get: (name: string) => (name.toLowerCase() === "retry-after" ? "30" : null) },
+      };
     };
     const http = nodeTransport(fetchImpl);
     expect(await http("https://adventofcode.com/2025/day/3/input", { userAgent: USER_AGENT, cookie: "session=abc" })).toEqual({
       status: 302,
       body: "",
+      headers: { "retry-after": "30" },
     });
     expect(calls).toEqual([
       {
