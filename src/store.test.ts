@@ -65,6 +65,28 @@ describe("local store", () => {
     });
   });
 
+  test("keeps the parser and one stub per part", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        store.putParser(2025, 3, "module Parse where\n");
+        store.putStub(2025, 3, 2, "part two");
+        store.putStub(2025, 3, 1, "part one");
+        store.putStub(2025, 3, 1, "part one revised");
+      });
+      read(file, (store) => {
+        expect(store.parser(2025, 3)).toBe("module Parse where\n");
+        expect(store.parser(2025, 4)).toBeNull();
+        expect(store.stub(2025, 3, 1)).toBe("part one revised");
+        expect(store.stub(2025, 3, 2)).toBe("part two");
+        expect(store.stubs(2025, 3)).toEqual([
+          { part: 1, source: "part one revised" },
+          { part: 2, source: "part two" },
+        ]);
+        expect(store.fixtures(2025, 3)).toEqual([]);
+      });
+    });
+  });
+
   test("writes and reads guesses and verdicts", () => {
     const guesses: Guess[] = [
       { year: 2025, day: 4, part: 1, answer: "10", verdict: "low", recordedAt: "2025-12-04T06:00:00.000Z" },
@@ -124,7 +146,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(3);
+        expect(version.user_version).toBe(4);
       } finally {
         db.close();
       }

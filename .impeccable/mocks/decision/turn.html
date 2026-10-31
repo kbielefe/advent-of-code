@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workshop</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    width: 1440px;
+    height: 900px;
+    margin: 0;
+    overflow: hidden;
+    background: #faf6ee;
+    color: #2c2416;
+    font-family: Inter, sans-serif;
+    font-size: 16px;
+  }
+  header {
+    height: 76px;
+    background: #a93226;
+    color: #eef3f8;
+    border-bottom: 2px solid #f1c40f;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 40px;
+  }
+  .brand {
+    font-family: "Mountains of Christmas", cursive;
+    font-weight: 700;
+    font-size: 40px;
+    line-height: 1;
+  }
+  .tag { font-size: 14px; }
+  main { padding: 28px 44px 0; }
+  .title-row { display: flex; align-items: center; gap: 20px; }
+  h1 {
+    margin: 0;
+    font-family: "Mountains of Christmas", cursive;
+    font-weight: 700;
+    font-size: 60px;
+    line-height: 1;
+  }
+  .year { color: #6b5e4e; font-size: 22px; font-weight: 600; line-height: 1.2; }
+  .status { color: #6b5e4e; font-size: 16px; line-height: 1.3; }
+  .actions { display: flex; align-items: center; gap: 16px; margin-top: 20px; }
+  button {
+    background: #2c2416;
+    color: #faf6ee;
+    border: 0;
+    border-radius: 8px;
+    font-family: Inter, sans-serif;
+    font-weight: 600;
+    font-size: 15px;
+    line-height: 1;
+    padding: 13px 18px;
+  }
+  .hint { margin: 0; color: #6b5e4e; font-size: 16px; }
+  code { font-family: ui-monospace, monospace; color: #2c2416; }
+  .list { margin-top: 26px; display: flex; flex-direction: column; gap: 14px; }
+  .row {
+    background: #fffdf8;
+    border: 1px solid #eadcc0;
+    border-radius: 12px;
+    padding: 18px 22px 20px;
+  }
+  .fail {
+    border: 1px solid #a93226;
+    box-shadow: inset 6px 0 0 #a93226;
+    padding-left: 26px;
+  }
+  .top { display: flex; justify-content: space-between; align-items: center; }
+  .name { font-weight: 600; font-size: 20px; }
+  .mark { font-weight: 600; font-size: 16px; }
+  .ok { color: #2c7744; }
+  .bad { color: #a93226; }
+  .fields { display: grid; grid-template-columns: 1.4fr 1fr 1fr; margin-top: 14px; }
+  .k {
+    display: block;
+    color: #6b5e4e;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-bottom: 4px;
+  }
+  .v { font-family: ui-monospace, monospace; font-size: 18px; }
+  .muted { color: #6b5e4e; }
+  .official {
+    margin-top: 8px;
+    background: #fffdf8;
+    border: 1px solid #eadcc0;
+    border-radius: 12px;
+    padding: 18px 22px 20px;
+  }
+  .official h2 {
+    margin: 0 0 6px;
+    font-family: Inter, sans-serif;
+    font-size: 18px;
+    font-weight: 600;
+  }
+  .official p { margin: 0; font-size: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Workshop</div>
+  <div class="tag">Local puzzle workshop</div>
+</header>
+<main>
+  <div class="title-row">
+    <h1>Day 3</h1>
+    <div>
+      <div class="year">2025</div>
+      <div class="status">Marked just now · compiled in 48s</div>
+    </div>
+  </div>
+  <div class="actions">
+    <button type="button">Back to the stubs</button>
+    <p class="hint"><code>Answer.hs</code> and <code>Steps.hs</code> are on the other face.</p>
+  </div>
+  <div class="list">
+    <article class="row">
+      <div class="top"><span class="name">small</span><span class="mark ok">pass</span></div>
+      <div class="fields">
+        <div><span class="k">Input</span><span class="v">1,2,3</span></div>
+        <div><span class="k">Expected</span><span class="v">6</span></div>
+        <div><span class="k">Actual</span><span class="v">6</span></div>
+      </div>
+    </article>
+    <article class="row">
+      <div class="top"><span class="name">empty</span><span class="mark ok">pass</span></div>
+      <div class="fields">
+        <div><span class="k">Input</span><span class="v muted">(empty)</span></div>
+        <div><span class="k">Expected</span><span class="v">0</span></div>
+        <div><span class="k">Actual</span><span class="v">0</span></div>
+      </div>
+    </article>
+    <article class="row fail">
+      <div class="top"><span class="name">edge</span><span class="mark bad">fail</span></div>
+      <div class="fields">
+        <div><span class="k">Input</span><span class="v">9,9,9</span></div>
+        <div><span class="k">Expected</span><span class="v">27</span></div>
+        <div><span class="k">Actual</span><span class="v bad">undefined</span></div>
+      </div>
+    </article>
+  </div>
+  <article class="official">
+    <h2>Official input</h2>
+    <p>Not shown. <span class="bad">One fixture failed.</span></p>
+  </article>
+</main>
+</body>
+</html>

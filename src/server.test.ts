@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import { describe, expect, test } from "vitest";
 import type { AdventHeaders, HttpGet, HttpResponse } from "./download";
 import { ensureAnswerWasm } from "./answer-wasm";
-import { createApp } from "./server";
+import { createApp, type BenchCompile } from "./server";
 import { databaseFileName, openStore, type Store } from "./store";
 
 const UNLOCK = "2025-12-03T05:00:00.000Z";
@@ -189,16 +189,103 @@ describe("workshop server", () => {
 		const http = recorder();
 		await withServer(UNLOCK, http.get, async ({ base }) => {
 			const html = await fetch(`${base}/`).then((response) => response.text());
+			expect(html).toContain('id="run"');
 			expect(html).toContain('id="session-dialog"');
 			expect(html).toContain('type="password"');
 			expect(html).not.toContain("Download part");
 			const css = await fetch(`${base}/app.css`).then((response) => response.text());
+			expect(css).toContain("@media (max-width: 800px)");
 			expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 			expect(css).toContain(".snow");
 			const snow = await fetch(`${base}/snow.js`).then((response) => response.text());
 			expect(snow).toContain("export function renderSnow");
 			expect(http.calls).toEqual([]);
 		});
+	});
+
+	test("a scaffolded day is on the day payload, and a run compiles that stub once", async () => {
+		let calls = 0;
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const compile: BenchCompile = async (input) => {
+			calls += 1;
+			expect(input.stub).toBe("answer = 1\n");
+			expect(input.parser).toContain("module Parse");
+			await gate;
+			return { ok: true, wasm: Buffer.from("wasm") };
+		};
+		const http = recorder();
+		await withServer(
+			UNLOCK,
+			http.get,
+			async ({ base, store }) => {
+				store.putParser(2025, 3, "module Parse where\nparse :: String -> Int\nparse = read\n");
+				store.putStub(2025, 3, 1, "old\n");
+				store.putFixture({ year: 2025, day: 3, part: 1, name: "small", input: "1", expected: "1" });
+				store.putFixture({ year: 2025, day: 3, part: 2, name: "later", input: "2", expected: "2" });
+
+				const day = await get(base, "/api/day?year=2025&day=3");
+				expect(day.scaffold).toMatchObject({
+					parts: [{ part: 1, stub: "old\n" }],
+					fixtures: [
+						{ part: 1, name: "small" },
+						{ part: 2, name: "later" },
+					],
+				});
+
+				const first = post(base, "/api/run", { year: 2025, day: 3, part: 1, stub: "answer = 1\n" });
+				await waitFor(() => calls === 1);
+				const second = await post(base, "/api/run", { year: 2025, day: 3, part: 1, stub: "answer = 2\n" });
+				expect(second.body).toEqual({ ok: false, reason: "busy" });
+				release();
+				expect(await first).toEqual({ status: 200, body: { ok: true, wasm: Buffer.from("wasm").toString("base64") } });
+				expect(calls).toBe(1);
+				expect(store.stub(2025, 3, 1)).toBe("answer = 1\n");
+			},
+			{ compile },
+		);
+	});
+
+	test("a compiler error is text and an unscaffolded day does not compile", async () => {
+		let calls = 0;
+		const compile: BenchCompile = async () => {
+			calls += 1;
+			return { ok: false, output: "no parse" };
+		};
+		const http = recorder();
+		await withServer(
+			UNLOCK,
+			http.get,
+			async ({ base, store }) => {
+				expect((await post(base, "/api/run", { year: 2025, day: 3, part: 1, stub: "answer = 1\n" })).status).toBe(400);
+				expect((await post(base, "/api/stub", { year: 2025, day: 3, part: 1, source: "answer = 1\n" })).status).toBe(400);
+				expect(calls).toBe(0);
+
+				store.putParser(2025, 3, "   ");
+				store.putStub(2025, 3, 1, "answer = 1\n");
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, stub: "answer = 2\n" })).toEqual({
+					status: 200,
+					body: { ok: false, reason: "compile", output: "This day has no parser." },
+				});
+
+				store.putParser(2025, 3, "module Parse where\n");
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, stub: "answer = 2\n" })).toEqual({
+					status: 200,
+					body: { ok: false, reason: "compile", output: "no parse" },
+				});
+				expect(store.stub(2025, 3, 1)).toBe("answer = 2\n");
+				expect(calls).toBe(1);
+
+				expect(await post(base, "/api/stub", { year: 2025, day: 3, part: 1, source: "answer = 3\n" })).toEqual({
+					status: 200,
+					body: { ok: true },
+				});
+				expect(store.stub(2025, 3, 1)).toBe("answer = 3\n");
+			},
+			{ compile },
+		);
 	});
 
 	test("uses the dev clock for the day on screen", async () => {
@@ -232,6 +319,7 @@ async function withServer(
 	now: string,
 	http: HttpGet,
 	run: (ctx: { base: string; store: Store; dir: string }) => Promise<void>,
+	extras: { compile?: BenchCompile } = {},
 ): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
 	const store = openStore(join(dir, databaseFileName));
@@ -240,6 +328,7 @@ async function withServer(
 		http,
 		now: () => new Date(now),
 		publicDir: join(process.cwd(), "public"),
+		compile: extras.compile,
 	});
 	const running = await listen(server);
 	try {
@@ -274,6 +363,14 @@ async function post(base: string, path: string, body: unknown): Promise<{ status
 		body: JSON.stringify(body),
 	});
 	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+async function waitFor(ready: () => boolean): Promise<void> {
+	for (let attempt = 0; attempt < 50; attempt += 1) {
+		if (ready()) return;
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	}
+	throw new Error("timed out waiting");
 }
 
 async function get(base: string, path: string): Promise<Record<string, unknown>> {

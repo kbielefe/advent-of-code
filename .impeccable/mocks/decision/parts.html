@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workshop — Day 3</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    width: 1440px;
+    height: 900px;
+    margin: 0;
+    overflow: hidden;
+    background: #faf6ee;
+    color: #2c2416;
+    font-family: Inter, system-ui, sans-serif;
+    font-weight: 400;
+  }
+  button { font-family: inherit; cursor: pointer; }
+  header {
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 28px;
+    background: #a93226;
+    border-bottom: 2px solid #f1c40f;
+    color: #eef3f8;
+  }
+  .lockup { display: flex; flex-direction: column; gap: 1px; }
+  .brand {
+    font-family: "Mountains of Christmas", cursive;
+    font-weight: 700;
+    font-size: 34px;
+    line-height: 1;
+  }
+  .tag { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
+  .run {
+    background: #fffdf8;
+    color: #a93226;
+    border: 0;
+    border-radius: 8px;
+    padding: 8px 18px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  main {
+    height: 824px;
+    padding: 18px 32px 22px;
+    display: flex;
+    flex-direction: column;
+  }
+  .dayline { display: flex; align-items: baseline; gap: 14px; }
+  h1 {
+    margin: 0;
+    font-family: "Mountains of Christmas", cursive;
+    font-weight: 700;
+    font-size: 60px;
+    line-height: 0.95;
+    color: #a93226;
+  }
+  .year { margin: 0; color: #6b5e4e; font-size: 22px; font-weight: 600; }
+  .tablist { display: flex; gap: 6px; margin-top: 14px; }
+  .tab {
+    margin: 0;
+    padding: 10px 22px 11px;
+    border: 1px solid #eadcc0;
+    border-radius: 10px 10px 0 0;
+    background: #f3ecdf;
+    color: #6b5e4e;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .tab[aria-selected="true"] {
+    background: #fffdf8;
+    color: #2c2416;
+    border-bottom-color: #fffdf8;
+    position: relative;
+    z-index: 1;
+    margin-bottom: -1px;
+  }
+  .card {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #fffdf8;
+    border: 1px solid #eadcc0;
+    border-radius: 0 16px 16px 16px;
+    padding: 22px 26px 20px;
+  }
+  .stub {
+    flex: 1;
+    min-height: 0;
+    margin: 0 0 16px;
+    padding: 16px 18px;
+    overflow: hidden;
+    background: #faf6ee;
+    border: 1px solid #eadcc0;
+    border-radius: 10px;
+    color: #2c2416;
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 16px;
+    line-height: 1.55;
+  }
+  .fixtures { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .fix-label { color: #6b5e4e; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+  .pass {
+    color: #2c7744;
+    background: #eef6f0;
+    border: 1px solid #2c7744;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .pass::before { content: "✓ "; }
+  .strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 18px 28px;
+    background: #faf6ee;
+    border: 1px solid #eadcc0;
+    border-radius: 14px;
+  }
+  .label {
+    margin: 0 0 4px;
+    color: #6b5e4e;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .num {
+    margin: 0;
+    font-family: ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+    font-size: 72px;
+    line-height: 0.95;
+    color: #2c2416;
+  }
+  .copy {
+    background: #2c7744;
+    color: #fffdf8;
+    border: 0;
+    border-radius: 10px;
+    padding: 12px 22px;
+    font-size: 16px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="lockup">
+    <span class="brand">Workshop</span>
+    <span class="tag">Local puzzle workshop</span>
+  </div>
+  <button class="run" type="button">Run</button>
+</header>
+<main>
+  <div class="dayline">
+    <h1>Day 3</h1>
+    <p class="year">2025</p>
+  </div>
+  <div class="tablist" role="tablist" aria-label="Parts">
+    <button class="tab" id="tab-1" type="button" role="tab" aria-selected="true" aria-controls="part-1">Part 1</button>
+    <button class="tab" id="tab-2" type="button" role="tab" aria-selected="false" tabindex="-1">Part 2</button>
+  </div>
+  <section class="card" id="part-1" role="tabpanel" aria-labelledby="tab-1">
+    <pre class="stub">answer :: Input -&gt; Int
+answer input = 128</pre>
+    <div class="fixtures">
+      <span class="fix-label">Fixtures</span>
+      <span class="pass">small</span>
+      <span class="pass">empty</span>
+      <span class="pass">edge</span>
+    </div>
+    <div class="strip">
+      <div>
+        <p class="label">Official input</p>
+        <p class="num">128</p>
+      </div>
+      <button class="copy" type="button">Copy</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

@@ -2,11 +2,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compileBench, prepareBench } from "./bench";
 import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadResult, type HttpGet } from "./download";
 import { adjacent, defaultDay, isEventDay } from "./events";
-import { type Store } from "./store";
+import { type Part, type Store } from "./store";
 
 const MAX_BODY = 4096;
+const MAX_SOURCE = 1_000_000;
 
 const STATIC: Record<string, string> = {
   "/": "index.html",
@@ -16,6 +18,9 @@ const STATIC: Record<string, string> = {
   "/haskell": "haskell.html",
   "/haskell.html": "haskell.html",
   "/haskell.js": "haskell.js",
+  "/bench.js": "bench.js",
+  "/highlight.js": "highlight.js",
+  "/wasm-run.js": "wasm-run.js",
   "/snow.js": "snow.js",
   "/grid": "grid.html",
   "/grid.html": "grid.html",
@@ -39,6 +44,7 @@ export type DayState = {
   part1: string | null;
   part2: string | null;
   input: string | null;
+  scaffold: ScaffoldView | null;
   canDownloadPart1: boolean;
   canDownloadPart2: boolean;
   canDownloadInput: boolean;
@@ -47,11 +53,20 @@ export type DayState = {
   throttle: { remainingMs: number; retryAt: string; timeLeft: string } | null;
 };
 
+export type ScaffoldView = {
+  parser: string;
+  parts: { part: Part; stub: string }[];
+  fixtures: { part: Part; name: string; input: string; expected: string }[];
+};
+
+export type BenchCompile = (input: { parser: string; stub: string }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
+
 export type AppOptions = {
   store: Store;
   http?: HttpGet;
   now?: () => Date;
   publicDir?: string;
+  compile?: BenchCompile;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -60,13 +75,26 @@ export function createApp(options: AppOptions): Server {
   const publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
   const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
+  const compile = options.compile ?? (async (input: { parser: string; stub: string }) => compileBench(input.parser, input.stub));
+  let compiling = false;
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, gate).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
   });
+
+  function gate(): { taken: boolean; release: () => void } {
+    if (compiling) return { taken: false, release: () => {} };
+    compiling = true;
+    return {
+      taken: true,
+      release: () => {
+        compiling = false;
+      },
+    };
+  }
 }
 
 async function handle(
@@ -78,10 +106,63 @@ async function handle(
   publicDir: string,
   wasiDir: string,
   answerWasm: string,
+  compile: BenchCompile,
+  gate: () => { taken: boolean; release: () => void },
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (req.method === "GET" && url.pathname === "/api/day") {
     sendJson(res, 200, dayState(store, now(), queryDay(url, now())));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/stub") {
+    const body = await readJson(req, MAX_SOURCE);
+    const when = bodyDay(body);
+    const part = field(body, "part");
+    const source = field(body, "source");
+    if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
+    if (typeof source !== "string") throw new Error("The stub must be text.");
+    if (store.stub(when.year, when.day, part) === null) {
+      sendJson(res, 400, { ok: false, message: "This day has no scaffold." });
+      return;
+    }
+    store.putStub(when.year, when.day, part, source);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/run") {
+    const held = gate();
+    if (!held.taken) {
+      sendJson(res, 200, { ok: false, reason: "busy" });
+      await readJson(req, MAX_SOURCE).catch(() => undefined);
+      return;
+    }
+    try {
+      const body = await readJson(req, MAX_SOURCE);
+      const when = bodyDay(body);
+      const part = field(body, "part");
+      const source = field(body, "stub");
+      if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
+      if (typeof source !== "string") throw new Error("The stub must be text.");
+      if (store.stub(when.year, when.day, part) === null) {
+        sendJson(res, 400, { ok: false, message: "This day has no scaffold." });
+        return;
+      }
+      store.putStub(when.year, when.day, part, source);
+      const parser = store.parser(when.year, when.day) ?? "";
+      const prepared = prepareBench(parser, source);
+      if (!prepared.ok) {
+        sendJson(res, 200, { ok: false, reason: "compile", output: prepared.output });
+        return;
+      }
+      const compiled = await compile({ parser, stub: source });
+      if (!compiled.ok) {
+        sendJson(res, 200, { ok: false, reason: "compile", output: compiled.output });
+        return;
+      }
+      sendJson(res, 200, { ok: true, wasm: compiled.wasm.toString("base64") });
+    } finally {
+      held.release();
+    }
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {
@@ -145,6 +226,7 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     part1,
     part2,
     input,
+    scaffold: scaffoldView(store, when.year, when.day),
     canDownloadPart1: !locked && part1 === null,
     canDownloadPart2: !locked && part1 !== null && part2 === null,
     canDownloadInput: !locked && input === null,
@@ -192,13 +274,28 @@ function field(body: unknown, key: string): unknown {
   return (body as Record<string, unknown>)[key];
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {
+  const parts = store.stubs(year, day).map((stub) => ({ part: stub.part, stub: stub.source }));
+  if (parts.length === 0) return null;
+  return {
+    parser: store.parser(year, day) ?? "",
+    parts,
+    fixtures: store.fixtures(year, day).map((fixture) => ({
+      part: fixture.part,
+      name: fixture.name,
+      input: fixture.input,
+      expected: fixture.expected,
+    })),
+  };
+}
+
+async function readJson(req: IncomingMessage, limit = MAX_BODY): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > MAX_BODY) throw new Error("The request body is too large.");
+    if (size > limit) throw new Error("The request body is too large.");
     chunks.push(buffer);
   }
   const text = Buffer.concat(chunks).toString("utf8");

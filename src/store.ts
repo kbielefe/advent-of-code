@@ -41,7 +41,7 @@ export type Guess = {
   recordedAt: string;
 };
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -80,6 +80,23 @@ CREATE TABLE IF NOT EXISTS fixtures (
   input TEXT NOT NULL,
   expected TEXT NOT NULL,
   PRIMARY KEY (year, day, part, name)
+) STRICT;
+
+-- The read-only parser and types for a day. The bench does not edit this row.
+CREATE TABLE IF NOT EXISTS parsers (
+  year INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  PRIMARY KEY (year, day)
+) STRICT;
+
+-- One stub per part. A row means that part is scaffolded.
+CREATE TABLE IF NOT EXISTS stubs (
+  year INTEGER NOT NULL,
+  day INTEGER NOT NULL,
+  part INTEGER NOT NULL CHECK (part IN (1, 2)),
+  source TEXT NOT NULL,
+  PRIMARY KEY (year, day, part)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS guesses (
@@ -247,6 +264,58 @@ export class Store {
            expected = excluded.expected`,
       )
       .run(fixture.year, fixture.day, fixture.part, fixture.name, fixture.input, fixture.expected);
+  }
+
+  putParser(year: number, day: number, source: string): void {
+    assertDay(year, day);
+    this.db
+      .prepare(
+        `INSERT INTO parsers (year, day, source)
+         VALUES (?, ?, ?)
+         ON CONFLICT (year, day) DO UPDATE SET source = excluded.source`,
+      )
+      .run(year, day, source);
+  }
+
+  parser(year: number, day: number): string | null {
+    assertDay(year, day);
+    const row = this.db.prepare("SELECT source FROM parsers WHERE year = ? AND day = ?").get(year, day) as
+      | { source: string }
+      | undefined;
+    return row?.source ?? null;
+  }
+
+  putStub(year: number, day: number, part: Part, source: string): void {
+    assertDay(year, day);
+    assertPart(part);
+    this.db
+      .prepare(
+        `INSERT INTO stubs (year, day, part, source)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (year, day, part) DO UPDATE SET source = excluded.source`,
+      )
+      .run(year, day, part, source);
+  }
+
+  stub(year: number, day: number, part: Part): string | null {
+    assertDay(year, day);
+    assertPart(part);
+    const row = this.db
+      .prepare("SELECT source FROM stubs WHERE year = ? AND day = ? AND part = ?")
+      .get(year, day, part) as { source: string } | undefined;
+    return row?.source ?? null;
+  }
+
+  /** Part 1, then part 2. */
+  stubs(year: number, day: number): { part: Part; source: string }[] {
+    assertDay(year, day);
+    const rows = this.db
+      .prepare("SELECT part, source FROM stubs WHERE year = ? AND day = ? ORDER BY part")
+      .all(year, day) as { part: number; source: string }[];
+    return rows.map((row) => {
+      assertPart(row.part);
+      return { part: row.part, source: row.source };
+    });
   }
 
   fixtures(year: number, day: number): Fixture[] {

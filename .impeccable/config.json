@@ -8,6 +8,15 @@
         "value": "inter",
         "createdAt": "2026-10-30T02:20:56.598Z",
         "reason": "Karl, 2026-10-29: the workshop copies who-do-i-have, which specifies Inter for body text"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          ".impeccable/mocks/decision/fixture.html"
+        ],
+        "createdAt": "2026-10-30T22:45:12.331Z",
+        "reason": "Karl, 2026-10-29: Workshop page background is cream, taken from who-do-i-have and recorded in PRODUCT.md Brand Commitments"
       }
     ]
   }

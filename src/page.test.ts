@@ -171,6 +171,88 @@ describe("workshop page", () => {
 		expect(doc.dialog.open).toBe(false);
 	});
 
+	test("a day with no scaffold explains that and does not open an editor", () => {
+		const page = fakeDocument();
+		render(page, unlocked);
+		expect(page.getElementById("run")?.hidden).toBe(true);
+		expect(find(page, "no-scaffold")?.textContent).toContain("no scaffold");
+		expect(walk(page.getElementById("panel")).some((node) => node.tag === "textarea")).toBe(false);
+	});
+
+	test("a scaffolded day shows the read-only parser, the stub, and part 2 inert", () => {
+		const page = fakeDocument();
+		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
+		expect(page.getElementById("run")?.hidden).toBe(false);
+		expect(find(page, "no-scaffold")).toBeUndefined();
+		expect(find(page, "parser")?.tag).toBe("pre");
+		expect(find(page, "parser")?.innerHTML).toContain("Input");
+		expect(find(page, "parser")?.innerHTML).toContain('class="kw"');
+		const stub = find(page, "stub");
+		expect(stub?.tag).toBe("textarea");
+		expect(stub?.value).toContain("undefined");
+		expect(stub?.readOnly).toBe(false);
+		expect(find(page, "tab-2")?.disabled).toBe(true);
+		expect(find(page, "tab-1")?.disabled).toBe(false);
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(false);
+		expect(find(page, "copy-answer")).toBeUndefined();
+	});
+
+	test("a run locks the bench, a compile error takes the fixture pane, and a pass shows Copy", () => {
+		const page = fakeDocument();
+		render(page, { ...unlocked, prev: { year: 2025, day: 2 }, scaffold }, { running: true, part: 1 });
+		expect(page.getElementById("prev")?.disabled).toBe(true);
+		expect(page.getElementById("next")?.disabled).toBe(true);
+		expect(page.getElementById("run")?.disabled).toBe(true);
+		expect(find(page, "stub")?.readOnly).toBe(true);
+		expect(find(page, "tab-1")?.disabled).toBe(true);
+		expect(find(page, "tab-2")?.disabled).toBe(true);
+
+		render(page, { ...unlocked, scaffold }, {
+			part: 1,
+			results: { 1: { reason: "compile", output: "parse error", fixtures: [], open: null, answer: null } },
+		});
+		expect(find(page, "compile-error")?.textContent).toBe("parse error");
+		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "stub")?.readOnly).toBe(false);
+
+		render(page, { ...unlocked, scaffold }, {
+			part: 1,
+			results: {
+				1: {
+					reason: "fixtures",
+					output: "",
+					open: "edge",
+					answer: null,
+					fixtures: [
+						{ name: "small", ok: true, actual: "1", why: "" },
+						{ name: "edge", ok: false, actual: "undefined", why: "The stub is still undefined." },
+					],
+				},
+			},
+		});
+		expect(find(page, "copy-answer")).toBeUndefined();
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "The stub is still undefined.")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "fixture-case" && walk(node).some((child) => child.textContent === "edge"))).toBe(
+			true,
+		);
+
+		render(page, { ...unlocked, scaffold }, {
+			part: 1,
+			results: {
+				1: {
+					reason: "pass",
+					output: "",
+					open: "small",
+					answer: "42",
+					fixtures: [{ name: "small", ok: true, actual: "1", why: "" }],
+				},
+			},
+		});
+		expect(find(page, "official-answer")?.textContent).toBe("42");
+		expect(find(page, "copy-answer")?.textContent).toBe("Copy");
+	});
+
 	test("a throttled result reports the time left", () => {
 		expect(describeResult({ ok: false, reason: "throttled", timeLeft: "5 minutes", remainingMs: 1, retryAt: "" })).toBe(
 			"5 minutes left before the next request.",
@@ -248,12 +330,27 @@ function answers(values: Array<string | null>) {
 	return () => Promise.resolve(pending.shift() ?? null);
 }
 
+const scaffold = {
+	parser: "module Parse where\ntype Input = Int\n",
+	parts: [{ part: 1 as const, stub: "answer :: Input -> Int\nanswer input = undefined\n" }],
+	fixtures: [
+		{ part: 1 as const, name: "small", input: "1", expected: "1" },
+		{ part: 1 as const, name: "edge", input: "9", expected: "27" },
+		{ part: 2 as const, name: "later", input: "2", expected: "2" },
+	],
+};
+
 type Node = {
 	id: string;
+	tag: string;
 	textContent: string;
 	className: string;
 	type: string;
 	disabled: boolean;
+	hidden: boolean;
+	readOnly: boolean;
+	value: string;
+	innerHTML: string;
 	dataset: Record<string, string>;
 	children: Node[];
 	append: (...nodes: Node[]) => void;
@@ -262,13 +359,18 @@ type Node = {
 
 function fakeDocument() {
 	const elements = new Map<string, Node>();
-	const make = (id = ""): Node => {
+	const make = (id = "", tag = ""): Node => {
 		const node: Node = {
 			id,
+			tag,
 			textContent: "",
 			className: "",
 			type: "",
 			disabled: false,
+			hidden: false,
+			readOnly: false,
+			value: "",
+			innerHTML: "",
 			dataset: {},
 			children: [],
 			append(...nodes) {
@@ -280,17 +382,27 @@ function fakeDocument() {
 		};
 		return node;
 	};
-	for (const id of ["title", "year-label", "note", "prev", "next", "panel", "notice"]) {
+	for (const id of ["title", "year-label", "note", "prev", "next", "run", "panel", "notice"]) {
 		elements.set(id, make(id));
 	}
 	return {
 		getElementById(id: string) {
 			return elements.get(id) ?? null;
 		},
-		createElement() {
-			return make();
+		createElement(tag?: string) {
+			return make("", tag ?? "");
 		},
 	};
+}
+
+function find(page: ReturnType<typeof fakeDocument>, id: string): Node | undefined {
+	return walk(page.getElementById("panel")).find((node) => node.id === id);
+}
+
+function fixtures(page: ReturnType<typeof fakeDocument>): string[] {
+	return walk(page.getElementById("panel"))
+		.filter((node) => node.dataset.fixture)
+		.map((node) => node.dataset.fixture);
 }
 
 function targets(page: ReturnType<typeof fakeDocument>): string[] {

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workshop — Day 3</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  html, body { width: 1440px; height: 900px; margin: 0; overflow: hidden; background: #faf6ee; color: #2c2416; font-family: Inter, system-ui, sans-serif; }
+  header { height: 76px; display: flex; align-items: center; justify-content: space-between; padding: 0 28px; background: #a93226; border-bottom: 2px solid #f1c40f; color: #eef3f8; }
+  .brand { font-family: "Mountains of Christmas", cursive; font-weight: 700; font-size: 34px; line-height: 1; }
+  .tag { font-size: 13px; font-weight: 600; }
+  .run { background: #fffdf8; color: #a93226; border: 0; border-radius: 8px; padding: 8px 18px; font: 600 15px Inter, sans-serif; }
+  main { height: 824px; padding: 16px 28px 20px; display: flex; flex-direction: column; }
+  .dayline { display: flex; align-items: baseline; gap: 14px; }
+  h1 { margin: 0; font-family: "Mountains of Christmas", cursive; font-weight: 700; font-size: 56px; line-height: 0.95; }
+  .year { margin: 0; color: #6b5e4e; font-size: 20px; font-weight: 600; }
+  .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.35fr 0.9fr; gap: 18px; margin-top: 12px; }
+  .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .strip, .card, .case, .held { background: #fffdf8; border: 1px solid #eadcc0; border-radius: 12px; }
+  .strip { margin: 0; padding: 8px 14px; color: #6b5e4e; font-size: 14px; font-weight: 600; }
+  .card { flex: 1; min-height: 0; padding: 14px 16px; display: flex; flex-direction: column; }
+  .card h2, .case h2, .held h2 { margin: 0 0 8px; font: 600 14px Inter, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; color: #6b5e4e; }
+  pre { margin: 0; flex: 1; padding: 16px; background: #faf6ee; border-radius: 8px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; line-height: 1.55; }
+  .kw { color: #2c7744; font-weight: 600; }
+  .hole { color: #a93226; }
+  .names { display: flex; flex-direction: column; gap: 6px; }
+  .name { display: flex; justify-content: space-between; padding: 8px 12px; border-radius: 8px; background: #fffdf8; border: 1px solid #eadcc0; font-weight: 600; }
+  .name.on { border-color: #2c2416; background: #faf6ee; }
+  .ok { color: #2c7744; }
+  .bad { color: #a93226; }
+  .case { padding: 14px 16px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .k { display: block; color: #6b5e4e; font-size: 12px; letter-spacing: 0.05em; text-transform: uppercase; }
+  .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 18px; }
+  .why { margin: 10px 0 0; color: #a93226; font-weight: 600; }
+  .held { padding: 14px 16px; }
+  .held p { margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <div><div class="brand">Workshop</div><div class="tag">Local puzzle workshop</div></div>
+  <button class="run" type="button">Run</button>
+</header>
+<main>
+  <div class="dayline"><h1>Day 3</h1><p class="year">2025</p></div>
+  <div class="cols">
+    <div class="col">
+      <p class="strip">Parser and types · read only</p>
+      <section class="card">
+        <h2>Answer.hs</h2>
+        <pre><span class="kw">answer</span> :: Input -&gt; Int
+answer input = <span class="hole">undefined</span>
+
+<span class="kw">steps</span> :: Input -&gt; [Step]
+steps input = <span class="hole">undefined</span></pre>
+      </section>
+    </div>
+    <div class="col">
+      <div class="names">
+        <div class="name"><span>small</span><span class="ok">pass</span></div>
+        <div class="name"><span>empty</span><span class="ok">pass</span></div>
+        <div class="name on"><span>edge</span><span class="bad">fail</span></div>
+      </div>
+      <section class="case">
+        <h2>edge</h2>
+        <div class="grid">
+          <div><span class="k">Input</span><span class="v">9,9,9</span></div>
+          <div><span class="k">Expected</span><span class="v">27</span></div>
+          <div><span class="k">Actual</span><span class="v bad">undefined</span></div>
+        </div>
+        <p class="why">The stub is still undefined.</p>
+      </section>
+      <section class="held">
+        <h2>Official input</h2>
+        <p>Shown when every fixture passes.</p>
+      </section>
+    </div>
+  </div>
+</main>
+</body>
+</html>
