@@ -894,6 +894,74 @@ describe("workshop page", () => {
 		expect(sections.get("stubs")?.open).toBe(true);
 	});
 
+	test("a running stage shows its stop control before any thinking", () => {
+		const sections = new Map<string, {
+			hidden: boolean;
+			open: boolean;
+			dataset: { thinkingLive?: string };
+			stop: { hidden: boolean };
+			classList: { toggle: (name: string, on: boolean) => void; contains: (name: string) => boolean };
+			querySelector: (selector: string) => { hidden: boolean } | null;
+		}>();
+		const boxes = new Map<string, { hidden: boolean; textContent: string; scrollTop: number; scrollHeight: number }>();
+		const doc = {
+			getElementById(id: string) {
+				if (id.startsWith("scaffold-stage-")) {
+					const stage = id.slice("scaffold-stage-".length);
+					let section = sections.get(stage);
+					if (!section) {
+						const names = new Set<string>();
+						const stop = { hidden: true };
+						section = {
+							hidden: true,
+							open: false,
+							dataset: {},
+							stop,
+							classList: {
+								toggle(name: string, on: boolean) {
+									if (on) names.add(name);
+									else names.delete(name);
+								},
+								contains(name: string) {
+									return names.has(name);
+								},
+							},
+							querySelector(selector: string) {
+								return selector === "[data-stop]" ? stop : null;
+							},
+						};
+						sections.set(stage, section);
+					}
+					return section;
+				}
+				if (id.startsWith("scaffold-thinking-")) {
+					const stage = id.slice("scaffold-thinking-".length);
+					let box = boxes.get(stage);
+					if (!box) {
+						box = { hidden: true, textContent: "", scrollTop: 0, scrollHeight: 0 };
+						boxes.set(stage, box);
+					}
+					return box;
+				}
+				return null;
+			},
+		};
+		paintStageThinking(doc, emptyThinking(), "tests", ["tests"]);
+		expect(sections.get("tests")?.hidden).toBe(false);
+		expect(sections.get("tests")?.stop.hidden).toBe(false);
+		expect(sections.get("tests")?.open).toBe(true);
+		expect(sections.get("tests")?.classList.contains("is-active")).toBe(true);
+		expect(sections.get("stubs")?.hidden).toBe(true);
+		expect(sections.get("stubs")?.stop.hidden).toBe(true);
+
+		const traces = emptyThinking();
+		traces.tests = "Counting.";
+		paintStageThinking(doc, traces, "", []);
+		expect(sections.get("tests")?.hidden).toBe(false);
+		expect(sections.get("tests")?.stop.hidden).toBe(true);
+		expect(boxes.get("tests")?.textContent).toBe("Counting.");
+	});
+
 	test("thinking on the page keeps the newest part", () => {
 		const box = { hidden: true, textContent: "", scrollTop: 0, scrollHeight: 40 };
 		paintThinking(box, "");

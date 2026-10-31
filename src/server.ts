@@ -18,6 +18,7 @@ import {
   scaffoldStages,
   solveParts,
   type ScaffoldProposal,
+  type ScaffoldStage,
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
 import { partArticle } from "./puzzle-html";
@@ -110,9 +111,10 @@ export function createApp(options: AppOptions): Server {
   const compile = options.compile ?? (async (input: { parser: string; stub: string }) => compileBench(input.parser, input.stub));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   let compiling = false;
+  const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, gate).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, gate, liveStops).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -143,6 +145,7 @@ async function handle(
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
   gate: () => { taken: boolean; release: () => void },
+  liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (req.method === "GET" && url.pathname === "/api/day") {
@@ -203,12 +206,21 @@ async function handle(
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req, MAX_SOURCE);
     const retry = scaffoldRetry(body);
-    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, retry);
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, retry, liveStops);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/picture") {
     const body = await readJson(req);
     await servePicture(res, store, bodyDay(body), now(), model, modelFromKey);
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/stop") {
+    const body = await readJson(req);
+    const when = bodyDay(body);
+    const stage = field(body, "stage");
+    if (!isScaffoldStage(stage)) throw new Error("That stage cannot be stopped.");
+    liveStops.get(scaffoldScope(when.year, when.day))?.get(stage)?.abort();
+    sendJson(res, 200, { ok: true });
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/solve") {
@@ -391,6 +403,7 @@ async function serveScaffold(
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
   retry: ReturnType<typeof scaffoldRetry>,
+  liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
 ): Promise<void> {
   await withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
     const finish = (outcome: string, message?: string) => {
@@ -422,6 +435,7 @@ async function serveScaffold(
       if (!res.writableEnded) client.abort();
     });
     const scope = scaffoldScope(when.year, when.day);
+    const stops = beginStageStops(liveStops, scope);
     try {
       const finished = await scaffoldStages(
         complete,
@@ -446,9 +460,10 @@ async function serveScaffold(
             diff: diffScaffold(store, scope, stage.proposal),
           });
         },
+        (stage) => stops.signal(stage, client.signal),
       );
       if (!finished.ok) {
-        finish(finished.reason, finished.message);
+        finish(finished.reason, finished.reason === "stopped" ? undefined : finished.message);
         write("result", { ok: false, message: finished.message });
         endStream(res);
         return;
@@ -472,8 +487,33 @@ async function serveScaffold(
       finish("model-error", message);
       write("result", { ok: false, message });
       endStream(res);
+    } finally {
+      stops.close();
     }
   });
+}
+
+function isScaffoldStage(value: unknown): value is ScaffoldStage {
+  return value === "stubs" || value === "tests" || value === "drawing" || value === "picture";
+}
+
+/** One abort controller per stage of this request. A later request for the same day replaces the map. */
+function beginStageStops(live: Map<string, Map<ScaffoldStage, AbortController>>, scope: string): {
+  signal: (stage: ScaffoldStage, parent: AbortSignal) => AbortSignal;
+  close: () => void;
+} {
+  const stages = new Map<ScaffoldStage, AbortController>();
+  live.set(scope, stages);
+  return {
+    signal(stage, parent) {
+      const local = new AbortController();
+      stages.set(stage, local);
+      return AbortSignal.any([parent, local.signal]);
+    },
+    close() {
+      if (live.get(scope) === stages) live.delete(scope);
+    },
+  };
 }
 
 async function servePicture(

@@ -26,11 +26,11 @@ export type StageUpdate = ModelProgress & { stage: ScaffoldStage };
 
 export type StageResult =
   | { ok: true; stage: ScaffoldStage; proposal: ScaffoldProposal }
-  | { ok: false; stage: ScaffoldStage; message: string; reason: "model-error" | "unparsed" };
+  | { ok: false; stage: ScaffoldStage; message: string; reason: "model-error" | "unparsed" | "stopped" };
 
 export type ScaffoldRun =
   | { ok: true; proposal: ScaffoldProposal }
-  | { ok: false; message: string; reason: "model-error" | "unparsed" };
+  | { ok: false; message: string; reason: "model-error" | "unparsed" | "stopped" };
 
 export type DiffLine = { kind: "same" | "add" | "del"; text: string };
 
@@ -127,6 +127,7 @@ export function stagePrompt(stage: ScaffoldStage): string {
  * Stubs, then the fixture chat and the drawing chat together, then the picture.
  * A stub failure stops the run. A later failure is reported and the other chats still finish.
  * The picture waits until the fixture chat and the drawing chat have both settled.
+ * `stageSignal`, when set, aborts one chat. The parent signal still aborts every chat.
  */
 export async function scaffoldStages(
   complete: ModelComplete,
@@ -134,14 +135,16 @@ export async function scaffoldStages(
   signal: AbortSignal,
   onUpdate: (update: StageUpdate) => void,
   onStage: (result: StageResult) => void,
+  stageSignal?: (stage: ScaffoldStage) => AbortSignal,
 ): Promise<ScaffoldRun> {
-  const stubs = await runStage(complete, "stubs", puzzle, signal, onUpdate, onStage);
+  const forStage = (stage: ScaffoldStage) => stageSignal?.(stage) ?? signal;
+  const stubs = await runStage(complete, "stubs", puzzle, signal, forStage("stubs"), onUpdate, onStage);
   if (!stubs.ok) return { ok: false, message: stubs.message, reason: stubs.reason };
 
   const withStubs = stubContext(puzzle, stubs.proposal);
   const settled = await Promise.allSettled([
-    runStage(complete, "tests", withStubs, signal, onUpdate, onStage),
-    runStage(complete, "drawing", withStubs, signal, onUpdate, onStage),
+    runStage(complete, "tests", withStubs, signal, forStage("tests"), onUpdate, onStage),
+    runStage(complete, "drawing", withStubs, signal, forStage("drawing"), onUpdate, onStage),
   ]);
   if (signal.aborted) throw abortError();
 
@@ -154,7 +157,7 @@ export async function scaffoldStages(
     if (item.value.ok) proposal = mergeProposals(proposal, item.value.proposal);
   }
 
-  const picture = await runStage(complete, "picture", puzzle, signal, onUpdate, onStage);
+  const picture = await runStage(complete, "picture", puzzle, signal, forStage("picture"), onUpdate, onStage);
   if (picture.ok) proposal = mergeProposals(proposal, picture.proposal);
   return { ok: true, proposal };
 }
@@ -359,18 +362,22 @@ async function runStage(
   complete: ModelComplete,
   stage: ScaffoldStage,
   user: string,
+  parent: AbortSignal,
   signal: AbortSignal,
   onUpdate: (update: StageUpdate) => void,
   onStage: (result: StageResult) => void,
 ): Promise<StageResult> {
-  if (signal.aborted) throw abortError();
+  if (parent.aborted) throw abortError();
+  if (signal.aborted) return stopped(stage, onStage);
   let raw: string;
   try {
     raw = await complete({ system: stagePrompt(stage), user, signal }, (progress) => {
       onUpdate({ ...progress, stage });
     });
   } catch (error) {
-    if (signal.aborted || isAbort(error)) throw error instanceof Error ? error : abortError();
+    if (parent.aborted) throw error instanceof Error ? error : abortError();
+    if (signal.aborted) return stopped(stage, onStage);
+    if (isAbort(error)) throw error instanceof Error ? error : abortError();
     const message = error instanceof Error ? error.message : "The model request failed.";
     const result: StageResult = { ok: false, stage, message, reason: "model-error" };
     onStage(result);
@@ -382,12 +389,21 @@ async function runStage(
     onStage(result);
     return result;
   } catch (error) {
-    if (signal.aborted || isAbort(error)) throw error instanceof Error ? error : abortError();
+    if (parent.aborted) throw error instanceof Error ? error : abortError();
+    if (signal.aborted) return stopped(stage, onStage);
+    if (isAbort(error)) throw error instanceof Error ? error : abortError();
     const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
     const result: StageResult = { ok: false, stage, message, reason: "unparsed" };
     onStage(result);
     return result;
   }
+}
+
+/** One chat the user stopped. The other stages keep going. */
+function stopped(stage: ScaffoldStage, onStage: (result: StageResult) => void): StageResult {
+  const result: StageResult = { ok: false, stage, message: "Stopped.", reason: "stopped" };
+  onStage(result);
+  return result;
 }
 
 /** One picture chat. The caller stores a successful PNG. */
@@ -397,7 +413,7 @@ export async function scaffoldPicture(
   signal: AbortSignal,
   onUpdate: (update: StageUpdate) => void,
 ): Promise<StageResult> {
-  return runStage(complete, "picture", puzzle, signal, onUpdate, () => {});
+  return runStage(complete, "picture", puzzle, signal, signal, onUpdate, () => {});
 }
 
 function stubContext(puzzle: string, stubs: ScaffoldProposal): string {

@@ -679,6 +679,126 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("stopping the tests leaves the drawing and the picture running", async () => {
+		const seen = { base: "", tests: false, drawing: false, order: [] as string[] };
+		const model: ModelComplete = async ({ system, signal }) => {
+			const stage = stageOf(system);
+			seen.order.push(stage);
+			signal?.addEventListener("abort", () => {
+				if (stage === "tests") seen.tests = true;
+				if (stage === "drawing") seen.drawing = true;
+			});
+			if (stage === "tests") await stoppedStage(signal, seen.base, "tests");
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				seen.base = base;
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				const events = parseSse(await response.text());
+				expect(seen.order[0]).toBe("stubs");
+				expect(new Set(seen.order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(seen.tests).toBe(true);
+				expect(seen.drawing).toBe(false);
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "tests")?.data).toMatchObject({
+					ok: false,
+					message: "Stopped.",
+				});
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "drawing")?.data.ok).toBe(true);
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data.ok).toBe(true);
+				const result = events.find((event) => event.event === "result");
+				expect(result?.data.ok).toBe(true);
+				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: unknown[] };
+				expect(proposal.fixtures).toEqual([]);
+				expect(proposal.files.map((file) => file.path)).toContain("Draw.js");
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+			},
+			{ model },
+		);
+	});
+
+	test("stopping the stubs ends the scaffold before the later chats", async () => {
+		const seen = { base: "", order: [] as string[] };
+		const model: ModelComplete = async ({ system, signal }) => {
+			seen.order.push(stageOf(system));
+			await stoppedStage(signal, seen.base, "stubs");
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				seen.base = base;
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
+				expect(asked).toEqual({ status: 200, body: { ok: false, message: "Stopped." } });
+				expect(seen.order).toEqual(["stubs"]);
+				expect(store.picture("2025/3")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+			},
+			{ model },
+		);
+	});
+
+	test("stopping the picture keeps the earlier scaffold and stores no png", async () => {
+		const seen = { base: "", order: [] as string[] };
+		const model: ModelComplete = async ({ system, signal }) => {
+			const stage = stageOf(system);
+			seen.order.push(stage);
+			if (stage === "picture") await stoppedStage(signal, seen.base, "picture");
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				seen.base = base;
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				const events = parseSse(await response.text());
+				expect(new Set(seen.order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data).toMatchObject({
+					ok: false,
+					message: "Stopped.",
+				});
+				const result = events.find((event) => event.event === "result");
+				expect(result?.data.ok).toBe(true);
+				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: { name: string }[]; picture: string | null };
+				expect(proposal.picture).toBeNull();
+				expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
+				expect(proposal.fixtures.map((fixture) => fixture.name)).toEqual(["example"]);
+				expect(store.picture("2025/3")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+			},
+			{ model },
+		);
+	});
+
+	test("stopping a stage that is not running does nothing", async () => {
+		await withServer(UNLOCK, recorder().get, async ({ base }) => {
+			expect(await post(base, "/api/scaffold/stop", { year: 2025, day: 3, stage: "export" })).toEqual({
+				status: 400,
+				body: { ok: false, message: "That stage cannot be stopped." },
+			});
+			expect(await post(base, "/api/scaffold/stop", { year: 2025, day: 3, stage: "tests" })).toEqual({
+				status: 200,
+				body: { ok: true },
+			});
+		});
+	});
+
 	test("a model failure arrives on the scaffold stream", async () => {
 		const model: ModelComplete = async (_input, onProgress) => {
 			onProgress?.({ phase: "connected" });
@@ -959,6 +1079,35 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
 	const result = parseSse(await response.text()).find((event) => event.event === "result");
 	if (!result) throw new Error("The scaffold stream has no result.");
 	return result.data;
+}
+
+async function stoppedStage(signal: AbortSignal | undefined, base: string, stage: string): Promise<never> {
+	let aborted = signal?.aborted === true;
+	signal?.addEventListener("abort", () => {
+		aborted = true;
+	});
+	const stopped = await fetch(`${base}/api/scaffold/stop`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ year: 2025, day: 3, stage }),
+	});
+	if (!stopped.ok) throw new Error(`The ${stage} stage was not stopped.`);
+	if (!aborted && !signal?.aborted) {
+		await new Promise<void>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`The ${stage} stage was not stopped.`)), 500);
+			signal?.addEventListener(
+				"abort",
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true },
+			);
+		});
+	}
+	const error = new Error("The operation was aborted.");
+	error.name = "AbortError";
+	throw error;
 }
 
 function stageOf(system: string): string {

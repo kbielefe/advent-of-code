@@ -46,19 +46,35 @@
 			<p id="notice" class="notice" role="status"></p>
 			<div id="scaffold-thinking" class="thinking-stages">
 				<details id="scaffold-stage-stubs" class="thinking-stage" hidden>
-					<summary class="thinking-label">Stubs</summary>
+					<summary class="thinking-label">
+						<span class="thinking-title">
+							<span>Stubs</span>
+							<button type="button" class="thinking-stop" data-stop="stubs" hidden aria-label="Stop the stubs">Stop</button>
+						</span>
+					</summary>
 					<pre id="scaffold-thinking-stubs" class="thinking" hidden aria-label="Thinking about the stubs"></pre>
 				</details>
 				<details id="scaffold-stage-tests" class="thinking-stage" hidden>
-					<summary class="thinking-label">Tests</summary>
+					<summary class="thinking-label">
+						<span class="thinking-title">
+							<span>Tests</span>
+							<button type="button" class="thinking-stop" data-stop="tests" hidden aria-label="Stop the tests">Stop</button>
+						</span>
+					</summary>
 					<pre id="scaffold-thinking-tests" class="thinking" hidden aria-label="Thinking about the tests"></pre>
 				</details>
 				<section id="scaffold-stage-drawing" class="thinking-stage" hidden>
-					<p class="thinking-label">Visualization</p>
+					<p class="thinking-label thinking-title">
+						<span>Visualization</span>
+						<button type="button" class="thinking-stop" data-stop="drawing" hidden aria-label="Stop the visualization">Stop</button>
+					</p>
 					<pre id="scaffold-thinking-drawing" class="thinking" hidden aria-label="Thinking about the visualization"></pre>
 				</section>
 				<section id="scaffold-stage-picture" class="thinking-stage" hidden>
-					<p class="thinking-label">Picture</p>
+					<p class="thinking-label thinking-title">
+						<span>Picture</span>
+						<button type="button" class="thinking-stop" data-stop="picture" hidden aria-label="Stop the picture">Stop</button>
+					</p>
 					<pre id="scaffold-thinking-picture" class="thinking" hidden aria-label="Thinking about the picture"></pre>
 				</section>
 			</div>

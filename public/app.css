@@ -583,6 +583,37 @@ h1 {
 	font-weight: 600;
 }
 
+.thinking-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+
+.thinking-stop {
+	appearance: none;
+	margin: 0;
+	padding: 0.12rem 0.55rem;
+	border: 1px solid var(--color-christmas-red);
+	border-radius: 999px;
+	background: #fff;
+	color: var(--color-christmas-red);
+	font-family: var(--font-reading);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	line-height: 1.2;
+	cursor: pointer;
+}
+
+.thinking-stop:hover {
+	background: var(--color-christmas-red);
+	color: #fff;
+}
+
+.thinking-stop[hidden] {
+	display: none;
+}
+
 details.thinking-stage summary {
 	cursor: pointer;
 }

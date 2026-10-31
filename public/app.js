@@ -87,16 +87,21 @@ export function noteThinking(traces, update) {
 
 const COLLAPSIBLE_THINKING = new Set(["stubs", "tests"]);
 
-/** Paint the four traces. The active stage is the one the status line is talking about. */
-export function paintStageThinking(doc, traces, active) {
+/** Paint the four traces. A running stage stays visible, with its stop control, before any thinking arrives. */
+export function paintStageThinking(doc, traces, active, running = []) {
 	const current = traces ?? emptyThinking();
+	const live = Array.isArray(running) ? running : [];
 	for (const stage of THINKING_STAGES) {
 		const text = typeof current[stage] === "string" ? current[stage] : "";
 		const section = doc.getElementById?.(`scaffold-stage-${stage}`);
+		const going = live.includes(stage);
+		const shown = text !== "" || going;
 		if (section) {
-			section.hidden = text === "";
-			section.classList?.toggle?.("is-active", stage === active && text !== "");
-			if (COLLAPSIBLE_THINKING.has(stage)) syncThinkingOpen(section, text !== "", stage === active);
+			section.hidden = !shown;
+			section.classList?.toggle?.("is-active", stage === active && shown);
+			const stop = section.querySelector?.("[data-stop]");
+			if (stop) stop.hidden = !going;
+			if (COLLAPSIBLE_THINKING.has(stage)) syncThinkingOpen(section, shown, stage === active && shown);
 		}
 		paintThinking(doc.getElementById?.(`scaffold-thinking-${stage}`), text);
 	}
@@ -944,6 +949,19 @@ function boot(doc) {
 	let pictureOffer = false;
 	let pictureGen = 0;
 	let pictureAbort = null;
+	let runningStages = [];
+
+	doc.getElementById("scaffold-thinking")?.addEventListener(
+		"click",
+		(event) => {
+			const button = event.target.closest?.("[data-stop]");
+			if (!button || button.hidden) return;
+			event.preventDefault();
+			event.stopPropagation();
+			void stopStage(button.dataset.stop);
+		},
+		true,
+	);
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const redo = event.target.closest?.("[data-picture='redo']");
@@ -1159,9 +1177,13 @@ function boot(doc) {
 	}
 
 	function showUpdate(update) {
+		if (THINKING_STAGES.includes(update?.stage)) {
+			if (!runningStages.includes(update.stage)) runningStages.push(update.stage);
+			thinkingActive = update.stage;
+			queueThinking();
+		}
 		if (typeof update?.thinking === "string" && update.thinking !== "") {
 			thinkingTraces = noteThinking(thinkingTraces, update);
-			if (THINKING_STAGES.includes(update.stage)) thinkingActive = update.stage;
 			queueThinking();
 		}
 		waitLabel = scaffoldLabel(update, waitLabel);
@@ -1176,7 +1198,7 @@ function boot(doc) {
 		const paint = () => {
 			thinkingQueued = false;
 			if (gen !== thinkingGen) return;
-			paintStageThinking(doc, thinkingTraces, thinkingActive);
+			paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
 		};
 		if (typeof requestAnimationFrame === "function") requestAnimationFrame(paint);
 		else paint();
@@ -1185,9 +1207,32 @@ function boot(doc) {
 	function clearThinking() {
 		thinkingTraces = emptyThinking();
 		thinkingActive = "";
+		runningStages = [];
 		thinkingGen += 1;
 		thinkingQueued = false;
-		paintStageThinking(doc, thinkingTraces, "");
+		paintStageThinking(doc, thinkingTraces, "", runningStages);
+	}
+
+	function finishStage(stage) {
+		if (!THINKING_STAGES.includes(stage)) return;
+		runningStages = runningStages.filter((item) => item !== stage);
+		paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
+		collapseThinkingStage(doc, stage);
+	}
+
+	async function stopStage(stage) {
+		if (!stage || !state) return;
+		if (picturing && stage === "picture") {
+			pictureAbort?.abort();
+			return;
+		}
+		if (!scaffolding || !runningStages.includes(stage)) return;
+		try {
+			const result = await postJson("/api/scaffold/stop", { year: state.year, day: state.day, stage });
+			if (!result.ok) stopWait(result.message ?? "The stage was not stopped.");
+		} catch (error) {
+			stopWait(error instanceof Error ? error.message : "The stage was not stopped.");
+		}
 	}
 
 	function pauseWait() {
@@ -1330,12 +1375,18 @@ function boot(doc) {
 			clearThinking();
 			stopWait("");
 		} catch (error) {
-			if (generation !== pictureGen || isAbortError(error)) return;
+			if (generation !== pictureGen) return;
+			if (isAbortError(error)) {
+				stopWait("Stopped.");
+				return;
+			}
 			stopWait(error instanceof Error ? error.message : "The picture was not stored.");
 		} finally {
 			if (generation !== pictureGen) return;
 			picturing = false;
 			if (pictureAbort === controller) pictureAbort = null;
+			runningStages = [];
+			paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
 			if (!scaffolding) notice.dataset.hold = "";
 			paintSession();
 		}
@@ -1362,6 +1413,7 @@ function boot(doc) {
 		acceptedThisRun = false;
 		pendingStages = null;
 		review = null;
+		let stoppedPicture = false;
 		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
@@ -1378,12 +1430,13 @@ function boot(doc) {
 				},
 				onStage(stage) {
 					if (generation !== scaffoldGen) return;
-					collapseThinkingStage(doc, stage?.stage);
+					finishStage(stage?.stage);
 					if (stage?.stage === "picture") {
 						pictureOffer = true;
 						if (stage.ok && typeof stage.proposal?.picture === "string" && stage.proposal.picture !== "") {
 							state = { ...state, picture: stage.proposal.picture };
 						} else if (!stage.ok && typeof stage.message === "string" && stage.message !== "") {
+							if (stage.message === "Stopped.") stoppedPicture = true;
 							waitLabel = stage.message;
 							paintWait(doc, notice, waitLabel, Math.max(0, Date.now() - waitStarted), "");
 						}
@@ -1428,7 +1481,7 @@ function boot(doc) {
 				review = { proposal: { ...result.proposal, picture: null }, diff: result.diff };
 			}
 			clearThinking();
-			stopWait("");
+			stopWait(stoppedPicture ? "Stopped." : "");
 		} catch (error) {
 			if (generation !== scaffoldGen || isAbortError(error)) return;
 			if (!review) review = heldReview;
@@ -1438,6 +1491,8 @@ function boot(doc) {
 			busy = false;
 			scaffolding = false;
 			if (scaffoldAbort === controller) scaffoldAbort = null;
+			runningStages = [];
+			paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
 			if (!review) notice.dataset.hold = "";
 			paintSession();
 		}
@@ -1599,6 +1654,8 @@ function boot(doc) {
 			pictureGen += 1;
 			pictureAbort?.abort();
 			picturing = false;
+			runningStages = [];
+			paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));
