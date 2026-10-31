@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { acceptScaffold, diffScaffold, proposalFromModel, type ScaffoldProposal } from "./scaffold-accept";
+import { acceptScaffold, diffScaffold, exportSource, proposalFromModel, type ScaffoldProposal } from "./scaffold-accept";
 import { databaseFileName, openStore, scaffoldScope, type Store } from "./store";
 
 const PNG =
@@ -41,22 +41,69 @@ describe("scaffold accept", () => {
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(false);
 			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+			const exported = store.scaffoldFile("2025/3", "Export.hs")?.source ?? "";
+			expect(exported).toContain('foreign export ccall "parse"');
+			expect(exported).toContain('foreign export ccall "answer"');
+			expect(exported).not.toContain('foreign export ccall "part2"');
+			expect(exported).toBe(exportSource(proposal.files[0].source, proposal.files[1].source));
 			expect(store.scaffoldFixtures("2025/3")).toEqual([
 				{ scope: "2025/3", part: 1, name: "example", input: "1\n", expected: "0" },
 			]);
 			expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
 
+			const againParse = "module Rows where\nparse = Rows\n";
 			const again = {
 				...proposal,
 				files: [
-					{ path: "Parse.hs" as const, source: "module Parse where\nparse = Rows\n" },
-					{ path: "Solve.hs" as const, source: "module Solve where\nanswer _ = 1\n" },
+					{ path: "Parse.hs" as const, source: againParse },
+					{ path: "Solve.hs" as const, source: "module Solve where\nanswer _ = 1\npart2 _ = 2\n" },
 					{ path: "Draw.js" as const, source: "export function mount() {}\n" },
 				],
 			};
 			expect(acceptScaffold(store, 2025, 3, again)).toEqual({ ok: true });
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Rows");
 			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+			const refreshed = store.scaffoldFile("2025/3", "Export.hs")?.source;
+			expect(refreshed).toBe(exportSource(againParse, "module Solve where\nanswer _ = 0\n"));
+			expect(refreshed).toContain("import qualified Rows as DayParse");
+			expect(refreshed).not.toBe(exported);
+			expect(refreshed).not.toContain('foreign export ccall "part2"');
+		});
+	});
+
+	test("exports part2 when that solve file defines it", () => {
+		withStore((store) => {
+			const solve = "module Solve where\nanswer _ = 0\npart2 _ = 1\n";
+			const withPart2: ScaffoldProposal = {
+				...proposal,
+				files: proposal.files.map((file) => (file.path === "Solve.hs" ? { ...file, source: solve } : file)),
+			};
+			expect(acceptScaffold(store, 2025, 4, withPart2)).toEqual({ ok: true });
+			const source = store.scaffoldFile("2025/4", "Export.hs")?.source ?? "";
+			expect(source).toContain('foreign export ccall "part2"');
+			expect(source).toContain("DaySolve.part2");
+			expect(source).toBe(exportSource(proposal.files[0].source, solve));
+		});
+	});
+
+	test("a refused accept leaves Export.hs as it was", () => {
+		withStore((store) => {
+			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
+			const before = store.scaffoldFile("2025/3", "Export.hs")?.source;
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Parse.hs",
+				role: "generated",
+				source: "module Parse where\nhuman\n",
+			});
+			const next: ScaffoldProposal = {
+				...proposal,
+				files: proposal.files.map((file) =>
+					file.path === "Parse.hs" ? { ...file, source: "module Later where\nparse = Later\n" } : file,
+				),
+			};
+			expect(acceptScaffold(store, 2025, 3, next).ok).toBe(false);
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(before);
 		});
 	});
 

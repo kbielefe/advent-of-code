@@ -140,6 +140,11 @@ export function acceptScaffold(
         store.putScaffoldFixture({ scope, ...fixture });
       }
       store.putPicture(scope, pngBytes(proposal.picture));
+      const parseFile = proposal.files.find((file) => file.path === "Parse.hs");
+      if (!parseFile) throw new Error("The scaffold has no Parse.hs.");
+      const storedSolve = store.scaffoldFile(scope, "Solve.hs")?.source ?? null;
+      const proposedSolve = proposal.files.find((file) => file.path === "Solve.hs")?.source ?? null;
+      store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseFile.source, storedSolve ?? proposedSolve));
     });
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, message: error.message };
@@ -182,6 +187,76 @@ function editedRefusal(paths: string[]): string | null {
   const listed = paths.length === 1 ? paths[0] : `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)}`;
   const verb = paths.length === 1 ? "has" : "have";
   return `${listed} ${verb} been edited, so this scaffold was not written.`;
+}
+
+const SIMPLE_MODULE = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+/** Export.hs for the parser and the Solve.hs that will be stored. The model does not write this file. */
+export function exportSource(parseSource: string, solveSource: string | null): string {
+  const parseModule = moduleImportName(parseSource, "Parse");
+  const lines = [
+    "{-# LANGUAGE ForeignFunctionInterface #-}",
+    "{-# LANGUAGE FlexibleInstances #-}",
+    "",
+    "module Export where",
+    "",
+    `import qualified ${parseModule} as DayParse`,
+  ];
+  if (solveSource !== null) {
+    lines.push(`import qualified ${moduleImportName(solveSource, "Solve")} as DaySolve`);
+  }
+  lines.push(
+    "import Foreign.C.String (CString, newCString, peekCString)",
+    "",
+    "class Render a where",
+    "  render :: a -> String",
+    "",
+    "instance Render Int where",
+    "  render = show",
+    "",
+    "instance Render Integer where",
+    "  render = show",
+    "",
+    "instance Render Bool where",
+    "  render = show",
+    "",
+    "-- A String answer is copied as itself. show would add quotes.",
+    "instance Render [Char] where",
+    "  render = id",
+    "",
+    'foreign export ccall "parse" parseExport :: CString -> IO ()',
+    "",
+    "parseExport :: CString -> IO ()",
+    "parseExport cstr = do",
+    "  source <- peekCString cstr",
+    "  seq (DayParse.parse source) (pure ())",
+  );
+  if (solveSource !== null) {
+    for (const part of ["answer", "part2"] as const) {
+      if (!hasPartBinding(solveSource, part)) continue;
+      lines.push(
+        "",
+        `foreign export ccall "${part}" ${part}Export :: CString -> IO CString`,
+        "",
+        `${part}Export :: CString -> IO CString`,
+        `${part}Export cstr = do`,
+        "  source <- peekCString cstr",
+        `  newCString (render (DaySolve.${part} (DayParse.parse source)))`,
+      );
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function moduleImportName(source: string, fallback: string): string {
+  const declared = /^\s*module\s+([^\s(]+)/m.exec(source)?.[1];
+  if (!declared || !SIMPLE_MODULE.test(declared)) return fallback;
+  return declared;
+}
+
+function hasPartBinding(source: string, name: "answer" | "part2"): boolean {
+  // Arguments are allowed: `answer _ = 0` is a binding, not only `answer =` or `answer ::`.
+  return new RegExp(`^${name}(?:\\s+\\S+)*\\s*(?:::|=)`, "m").test(source);
 }
 
 function asFile(value: unknown): { path: ProposalPath; source: string } {
