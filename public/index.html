@@ -42,7 +42,24 @@
 			</section>
 			<section class="card" id="panel"></section>
 			<p id="notice" class="notice" role="status"></p>
-			<pre id="scaffold-thinking" class="thinking" hidden aria-label="Model thinking"></pre>
+			<div id="scaffold-thinking" class="thinking-stages">
+				<section id="scaffold-stage-stubs" class="thinking-stage" hidden>
+					<p class="thinking-label">Stubs</p>
+					<pre id="scaffold-thinking-stubs" class="thinking" hidden aria-label="Thinking about the stubs"></pre>
+				</section>
+				<section id="scaffold-stage-tests" class="thinking-stage" hidden>
+					<p class="thinking-label">Tests</p>
+					<pre id="scaffold-thinking-tests" class="thinking" hidden aria-label="Thinking about the tests"></pre>
+				</section>
+				<section id="scaffold-stage-drawing" class="thinking-stage" hidden>
+					<p class="thinking-label">Visualization</p>
+					<pre id="scaffold-thinking-drawing" class="thinking" hidden aria-label="Thinking about the visualization"></pre>
+				</section>
+				<section id="scaffold-stage-picture" class="thinking-stage" hidden>
+					<p class="thinking-label">Picture</p>
+					<pre id="scaffold-thinking-picture" class="thinking" hidden aria-label="Thinking about the picture"></pre>
+				</section>
+			</div>
 		</main>
 		<dialog id="session-dialog" aria-labelledby="session-title">
 			<form id="session-form">

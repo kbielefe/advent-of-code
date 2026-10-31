@@ -6,6 +6,9 @@ import {
 	formatClock,
 	needsKey,
 	needsSession,
+	emptyThinking,
+	noteThinking,
+	paintStageThinking,
 	paintThinking,
 	paintWait,
 	mergeReview,
@@ -604,6 +607,69 @@ describe("workshop page", () => {
 		expect(merged.proposal.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
 		expect(merged.diff.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
 		expect(merged.proposal.fixtures).toEqual([{ part: 1, name: "example", input: "1\n", expected: "0" }]);
+	});
+
+	test("each scaffold stage keeps its own thinking", () => {
+		let traces = emptyThinking();
+		traces = noteThinking(traces, { stage: "stubs", thinking: "Parse the rows." });
+		traces = noteThinking(traces, { stage: "tests", thinking: "The example expects 0." });
+		traces = noteThinking(traces, { stage: "drawing", thinking: "A grid of cells." });
+		traces = noteThinking(traces, { stage: "picture", thinking: "A quiet courtyard." });
+		expect(traces.stubs).toBe("Parse the rows.");
+		expect(traces.tests).toBe("The example expects 0.");
+		expect(traces.drawing).toBe("A grid of cells.");
+		expect(traces.picture).toBe("A quiet courtyard.");
+		const trimmed = noteThinking(traces, { stage: "stubs", thinking: "s".repeat(THINKING_LIMIT) });
+		expect(trimmed.tests).toBe("The example expects 0.");
+		expect(trimmed.stubs.endsWith("s")).toBe(true);
+		expect(trimmed.stubs.length).toBe(THINKING_LIMIT);
+
+		const boxes = new Map<string, { hidden: boolean; textContent: string; scrollTop: number; scrollHeight: number }>();
+		const sections = new Map<string, { hidden: boolean; classList: { toggle: (name: string, on: boolean) => void; contains: (name: string) => boolean } }>();
+		const doc = {
+			getElementById(id: string) {
+				if (id.startsWith("scaffold-stage-")) {
+					const stage = id.slice("scaffold-stage-".length);
+					let section = sections.get(stage);
+					if (!section) {
+						const names = new Set<string>();
+						section = {
+							hidden: true,
+							classList: {
+								toggle(name: string, on: boolean) {
+									if (on) names.add(name);
+									else names.delete(name);
+								},
+								contains(name: string) {
+									return names.has(name);
+								},
+							},
+						};
+						sections.set(stage, section);
+					}
+					return section;
+				}
+				if (id.startsWith("scaffold-thinking-")) {
+					const stage = id.slice("scaffold-thinking-".length);
+					let box = boxes.get(stage);
+					if (!box) {
+						box = { hidden: true, textContent: "", scrollTop: 0, scrollHeight: 12 };
+						boxes.set(stage, box);
+					}
+					return box;
+				}
+				return null;
+			},
+		};
+		paintStageThinking(doc, traces, "tests");
+		expect(boxes.get("stubs")?.textContent).toContain("Parse the rows.");
+		expect(boxes.get("stubs")?.hidden).toBe(false);
+		expect(sections.get("stubs")?.hidden).toBe(false);
+		expect(sections.get("stubs")?.classList.contains("is-active")).toBe(false);
+		expect(boxes.get("tests")?.textContent).toBe("The example expects 0.");
+		expect(sections.get("tests")?.classList.contains("is-active")).toBe(true);
+		expect(boxes.get("drawing")?.textContent).toBe("A grid of cells.");
+		expect(boxes.get("picture")?.textContent).toBe("A quiet courtyard.");
 	});
 
 	test("thinking on the page keeps the newest part", () => {

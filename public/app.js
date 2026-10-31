@@ -66,6 +66,39 @@ export function scaffoldCount(update) {
 	return written > 0 ? `${written.toLocaleString("en-US")} characters` : "";
 }
 
+export const THINKING_STAGES = ["stubs", "tests", "drawing", "picture"];
+
+export function emptyThinking() {
+	return { stubs: "", tests: "", drawing: "", picture: "" };
+}
+
+/** Add one thinking chunk to that stage's own trace. Other stages stay as they are. */
+export function noteThinking(traces, update) {
+	const stage = update?.stage;
+	if (!THINKING_STAGES.includes(stage)) return traces ?? emptyThinking();
+	if (typeof update?.thinking !== "string" || update.thinking === "") return traces ?? emptyThinking();
+	const current = traces ?? emptyThinking();
+	const full = `${current[stage] ?? ""}${update.thinking}`;
+	return {
+		...current,
+		[stage]: full.length > THINKING_LIMIT ? full.slice(-THINKING_LIMIT) : full,
+	};
+}
+
+/** Paint the four traces. The active stage is the one the status line is talking about. */
+export function paintStageThinking(doc, traces, active) {
+	const current = traces ?? emptyThinking();
+	for (const stage of THINKING_STAGES) {
+		const text = typeof current[stage] === "string" ? current[stage] : "";
+		const section = doc.getElementById?.(`scaffold-stage-${stage}`);
+		if (section) {
+			section.hidden = text === "";
+			section.classList?.toggle?.("is-active", stage === active && text !== "");
+		}
+		paintThinking(doc.getElementById?.(`scaffold-thinking-${stage}`), text);
+	}
+}
+
 /** Show the model's thinking. A long trace keeps the newest part. */
 export function paintThinking(box, text) {
 	if (!box) return;
@@ -721,7 +754,8 @@ function boot(doc) {
 	let waitLabel = "Asking the model";
 	let waitDetail = "";
 	let waitStarted = 0;
-	let thinking = "";
+	let thinkingTraces = emptyThinking();
+	let thinkingActive = "";
 	let thinkingGen = 0;
 	let thinkingQueued = false;
 
@@ -854,35 +888,35 @@ function boot(doc) {
 	}
 
 	function showUpdate(update) {
-		if (typeof update?.thinking === "string" && update.thinking !== "") appendThinking(update.thinking);
+		if (typeof update?.thinking === "string" && update.thinking !== "") {
+			thinkingTraces = noteThinking(thinkingTraces, update);
+			if (THINKING_STAGES.includes(update.stage)) thinkingActive = update.stage;
+			queueThinking();
+		}
 		waitLabel = scaffoldLabel(update, waitLabel);
 		waitDetail = update?.phase === "writing" ? scaffoldCount(update) : "";
 		paintWait(doc, doc.getElementById("notice"), waitLabel, Math.max(0, Date.now() - waitStarted), waitDetail);
 	}
 
-	function appendThinking(piece) {
-		thinking += piece;
-		if (thinking.length > THINKING_LIMIT) thinking = thinking.slice(-THINKING_LIMIT);
+	function queueThinking() {
 		const gen = thinkingGen;
 		if (thinkingQueued) return;
 		thinkingQueued = true;
 		const paint = () => {
 			thinkingQueued = false;
 			if (gen !== thinkingGen) return;
-			paintThinking(doc.getElementById("scaffold-thinking"), thinking);
+			paintStageThinking(doc, thinkingTraces, thinkingActive);
 		};
 		if (typeof requestAnimationFrame === "function") requestAnimationFrame(paint);
 		else paint();
 	}
 
 	function clearThinking() {
-		thinking = "";
+		thinkingTraces = emptyThinking();
+		thinkingActive = "";
 		thinkingGen += 1;
 		thinkingQueued = false;
-		const box = doc.getElementById("scaffold-thinking");
-		if (!box) return;
-		box.textContent = "";
-		box.hidden = true;
+		paintStageThinking(doc, thinkingTraces, "");
 	}
 
 	function pauseWait() {

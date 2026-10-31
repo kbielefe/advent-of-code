@@ -477,10 +477,30 @@ h1 {
 	animation: rule-travel 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
 }
 
+.thinking-stages {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.thinking-stages:has(.thinking-stage:not([hidden])) {
+	margin-top: 0.35rem;
+}
+
+.thinking-stage[hidden] {
+	display: none;
+}
+
+.thinking-label {
+	margin: 0 0 0.3rem;
+	color: var(--color-ink);
+	font-size: var(--text-meta);
+	font-weight: 600;
+}
+
 .thinking {
 	max-height: 9.5rem;
 	overflow: auto;
-	margin: 0.35rem 0 0;
+	margin: 0;
 	padding: 0.75rem 0.9rem;
 	border: 1px solid var(--color-line);
 	border-radius: 0.7rem;
@@ -498,8 +518,8 @@ h1 {
 	display: none;
 }
 
-main.is-scaffolding .thinking:not([hidden]) {
-	max-height: min(70vh, 36rem);
+main.is-scaffolding .thinking-stage.is-active .thinking {
+	max-height: min(40vh, 18rem);
 }
 
 @keyframes rule-travel {
