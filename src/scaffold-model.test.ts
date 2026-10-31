@@ -44,7 +44,7 @@ describe("xAI model", () => {
 		]);
 	});
 
-	test("records the chat call without the prompt, the page, or the key", async () => {
+	test("records the full prompt and response and leaves out the key", async () => {
 		spans.reset();
 		const fetchImpl = (async () =>
 			new Response(
@@ -79,10 +79,13 @@ describe("xAI model", () => {
 			"http.response.status_code": 200,
 			"server.address": "api.x.ai",
 		});
+		expect(chatMessages(span, "gen_ai.input.messages")).toEqual([
+			{ role: "system", content: "rules-SENTINEL" },
+			{ role: "user", content: "stored-page-SENTINEL" },
+		]);
+		expect(chatMessages(span, "gen_ai.output.messages")).toEqual([{ role: "assistant", content: '{"files":[]}' }]);
 		const dumped = JSON.stringify({ attributes: span?.attributes, status: span?.status, events: span?.events });
 		expect(dumped).not.toContain("secret-key-SENTINEL");
-		expect(dumped).not.toContain("rules-SENTINEL");
-		expect(dumped).not.toContain("stored-page-SENTINEL");
 	});
 
 	test("records a failed chat status without the response body", async () => {
@@ -97,9 +100,13 @@ describe("xAI model", () => {
 		expect(span?.status.code).toBe(SpanStatusCode.ERROR);
 		expect(span?.attributes["http.response.status_code"]).toBe(401);
 		expect(span?.attributes["error.type"]).toBe("HTTP 401");
+		expect(chatMessages(span, "gen_ai.input.messages")).toEqual([
+			{ role: "system", content: "rules-SENTINEL" },
+			{ role: "user", content: "stored-page-SENTINEL" },
+		]);
+		expect(span?.attributes["gen_ai.output.messages"]).toBeUndefined();
 		const dumped = JSON.stringify({ attributes: span?.attributes, status: span?.status, events: span?.events });
 		expect(dumped).not.toContain("secret-key-SENTINEL");
-		expect(dumped).not.toContain("rules-SENTINEL");
 		expect(dumped).not.toContain("key echoed");
 	});
 
@@ -153,6 +160,11 @@ describe("xAI model", () => {
 			"gen_ai.usage.reasoning_tokens": 3,
 		});
 		expect(span?.events.some((event) => event.name === "scaffold.stream.first_chunk")).toBe(true);
+		expect(chatMessages(span, "gen_ai.input.messages")).toEqual([
+			{ role: "system", content: "rules-SENTINEL" },
+			{ role: "user", content: "stored-page-SENTINEL" },
+		]);
+		expect(chatMessages(span, "gen_ai.output.messages")).toEqual([{ role: "assistant", content: '{"files":[]}' }]);
 		const dumped = JSON.stringify({
 			attributes: span?.attributes,
 			events: span?.events,
@@ -160,9 +172,14 @@ describe("xAI model", () => {
 		});
 		expect(dumped).not.toContain("Count the rows.");
 		expect(dumped).not.toContain("secret-key-SENTINEL");
-		expect(dumped).not.toContain("rules-SENTINEL");
-		expect(dumped).not.toContain("stored-page-SENTINEL");
 		expect(dumped).toContain("chat grok-4.7 writing 2 chunks");
+		const logs = JSON.stringify(
+			logExport.getFinishedLogRecords().map((record) => ({ body: record.body, attributes: record.attributes })),
+		);
+		expect(logs).not.toContain("rules-SENTINEL");
+		expect(logs).not.toContain("stored-page-SENTINEL");
+		expect(logs).not.toContain("Count the rows.");
+		expect(logs).not.toContain('{"files":[]}');
 	});
 
 	test("logs that the model has not sent headers yet", async () => {
@@ -207,9 +224,13 @@ describe("xAI model", () => {
 		);
 		const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
 		expect(span?.attributes["error.type"]).toBe("HeadersTimeout");
+		expect(chatMessages(span, "gen_ai.input.messages")).toEqual([
+			{ role: "system", content: "rules-SENTINEL" },
+			{ role: "user", content: "stored-page-SENTINEL" },
+		]);
+		expect(span?.attributes["gen_ai.output.messages"]).toBeUndefined();
 		const dumped = JSON.stringify({ attributes: span?.attributes, status: span?.status, events: span?.events });
 		expect(dumped).not.toContain("secret-key-SENTINEL");
-		expect(dumped).not.toContain("rules-SENTINEL");
 		expect(dumped).not.toContain("fetch failed");
 	});
 
@@ -278,6 +299,7 @@ describe("xAI model", () => {
 	});
 
 	test("aborts a stream that goes quiet", async () => {
+		spans.reset();
 		vi.useFakeTimers();
 		const timeoutMs = 1_000;
 		const encoder = new TextEncoder();
@@ -300,11 +322,23 @@ describe("xAI model", () => {
 			await vi.advanceTimersByTimeAsync(0);
 			await vi.advanceTimersByTimeAsync(timeoutMs);
 			await settled;
+			const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
+			expect(chatMessages(span, "gen_ai.input.messages")).toEqual([
+				{ role: "system", content: "rules" },
+				{ role: "user", content: "stored page" },
+			]);
+			expect(chatMessages(span, "gen_ai.output.messages")).toEqual([{ role: "assistant", content: "a" }]);
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 });
+
+function chatMessages(span: { attributes: Record<string, unknown> } | undefined, key: string): unknown {
+	const raw = span?.attributes[key];
+	expect(typeof raw).toBe("string");
+	return JSON.parse(String(raw));
+}
 
 describe("env file", () => {
 	test("fills an unset key and leaves one that is already set", () => {

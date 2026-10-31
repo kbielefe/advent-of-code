@@ -34,7 +34,8 @@ export async function withSpan<T>(
 
 /**
  * Trace one scaffold chat call.
- * The span records model, status, sizes, and token counts. It does not record the prompt or the key.
+ * The span records model, status, sizes, token counts, and the prompt and response.
+ * It does not record the key. The progress log stays counts and phase.
  */
 export async function observeChat<T>(model: string, inputCharacters: number, fn: (span: Span) => Promise<T>): Promise<T> {
   const labels: Attributes = {
@@ -99,7 +100,7 @@ export type StreamLive = {
 
 /**
  * Record that a scaffold stream is still moving.
- * Counts and the phase only. The thinking text and the scaffold body stay off the log.
+ * Counts and the phase only. The prompt, the response, and the thinking text stay off the log.
  */
 export function recordStreamProgress(span: Span, model: string, live: StreamLive): void {
   const attributes: Attributes = {
@@ -137,7 +138,7 @@ export type ChatUsage = {
   reasoningTokens?: number;
 };
 
-/** Attach usage from a chat response. Token counts only. The scaffold text stays off the span. */
+/** Attach usage from a chat response. Token counts only. The prompt and response are separate attributes. */
 export function recordChatUsage(span: Span, usage: ChatUsage): void {
   span.setAttribute("http.response.status_code", usage.status);
   if (usage.responseModel) span.setAttribute("gen_ai.response.model", usage.responseModel);
@@ -166,4 +167,20 @@ export function recordChatUsage(span: Span, usage: ChatUsage): void {
     span.setAttribute("gen_ai.usage.reasoning_tokens", usage.reasoningTokens);
     histogram.record(usage.reasoningTokens, { ...labels, "gen_ai.token.type": "reasoning" });
   }
+}
+
+/** The messages MLflow shows as the span input. The key is not one of them. */
+export function recordChatInput(span: Span, system: string, user: string): void {
+  span.setAttribute(
+    "gen_ai.input.messages",
+    JSON.stringify([
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ]),
+  );
+}
+
+/** The assistant text MLflow shows as the span output. Thinking stays off this attribute. */
+export function recordChatOutput(span: Span, content: string): void {
+  span.setAttribute("gen_ai.output.messages", JSON.stringify([{ role: "assistant", content }]));
 }

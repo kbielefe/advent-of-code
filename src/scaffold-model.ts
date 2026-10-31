@@ -1,6 +1,14 @@
 import { SpanStatusCode, type Span } from "@opentelemetry/api";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
-import { noteChatError, observeChat, recordChatUsage, recordStreamProgress, type StreamLive } from "./telemetry";
+import {
+  noteChatError,
+  observeChat,
+  recordChatInput,
+  recordChatOutput,
+  recordChatUsage,
+  recordStreamProgress,
+  type StreamLive,
+} from "./telemetry";
 
 export type ModelInput = {
   system: string;
@@ -113,6 +121,7 @@ export function xaiModel(options: {
   const timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
   return async ({ system, user, signal }, onProgress) =>
     observeChat(model, system.length + user.length, async (span) => {
+      recordChatInput(span, system, user);
       span.setAttribute("gen_ai.request.stream", true);
       const started = performance.now();
       const live: StreamLive = { phase: "headers", chunks: 0, reasoningCharacters: 0, contentCharacters: 0 };
@@ -210,56 +219,60 @@ async function readChatBody(
   touch: () => void,
   onProgress?: (progress: ModelProgress) => void,
 ): Promise<ChatRead> {
-  const type = response.headers.get("content-type") ?? "";
-  if (type.includes("application/json")) {
-    let payload: ChatChunk;
+  const read: ChatRead = { content: "" };
+  try {
+    const type = response.headers.get("content-type") ?? "";
+    if (type.includes("application/json")) {
+      let payload: ChatChunk;
+      try {
+        payload = await untilAbort(response.json() as Promise<ChatChunk>, signal);
+        touch();
+      } catch (error) {
+        const failure = failureOf(error);
+        noteChatError(span, failure.type);
+        throw new Error(failure.message);
+      }
+      return applyChunk(payload, span, live, started, onProgress, read);
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+      noteChatError(span, "EmptyBody");
+      throw new Error("The model request failed.");
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const take = (data: string) => {
+      if (data === "[DONE]") return;
+      let payload: ChatChunk;
+      try {
+        payload = JSON.parse(data) as ChatChunk;
+      } catch {
+        noteChatError(span, "BadChunk");
+        throw new Error("The model request failed.");
+      }
+      applyChunk(payload, span, live, started, onProgress, read);
+    };
     try {
-      payload = await untilAbort(response.json() as Promise<ChatChunk>, signal);
-      touch();
+      while (true) {
+        const next = await untilAbort(reader.read(), signal);
+        if (next.done) break;
+        touch();
+        buffer += decoder.decode(next.value, { stream: true });
+        buffer = takeSse(buffer, take);
+      }
+      buffer += decoder.decode();
+      if (buffer.trim() !== "") takeSse(`${buffer}\n\n`, take);
     } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      if (error instanceof Error && error.message === "The model request failed.") throw error;
       const failure = failureOf(error);
       noteChatError(span, failure.type);
       throw new Error(failure.message);
     }
-    return applyChunk(payload, span, live, started, onProgress, { content: "" });
+    return read;
+  } finally {
+    recordChatOutput(span, read.content);
   }
-  const reader = response.body?.getReader();
-  if (!reader) {
-    noteChatError(span, "EmptyBody");
-    throw new Error("The model request failed.");
-  }
-  const decoder = new TextDecoder();
-  let buffer = "";
-  const read: ChatRead = { content: "" };
-  const take = (data: string) => {
-    if (data === "[DONE]") return;
-    let payload: ChatChunk;
-    try {
-      payload = JSON.parse(data) as ChatChunk;
-    } catch {
-      noteChatError(span, "BadChunk");
-      throw new Error("The model request failed.");
-    }
-    applyChunk(payload, span, live, started, onProgress, read);
-  };
-  try {
-    while (true) {
-      const next = await untilAbort(reader.read(), signal);
-      if (next.done) break;
-      touch();
-      buffer += decoder.decode(next.value, { stream: true });
-      buffer = takeSse(buffer, take);
-    }
-    buffer += decoder.decode();
-    if (buffer.trim() !== "") takeSse(`${buffer}\n\n`, take);
-  } catch (error) {
-    await reader.cancel().catch(() => undefined);
-    if (error instanceof Error && error.message === "The model request failed.") throw error;
-    const failure = failureOf(error);
-    noteChatError(span, failure.type);
-    throw new Error(failure.message);
-  }
-  return read;
 }
 
 function applyChunk(
