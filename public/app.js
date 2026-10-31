@@ -243,8 +243,8 @@ export function render(doc, state, session = {}) {
 			panel.append(empty);
 		}
 		if (session.scaffolding !== true) {
-			if (state.part1 !== null) panel.append(stored(doc, "Part 1", state.part1));
-			if (state.part2 !== null) panel.append(stored(doc, "Part 2", state.part2));
+			if (state.part1 !== null) panel.append(stored(doc, "Part 1", state.part1, state.part1Html));
+			if (state.part2 !== null) panel.append(stored(doc, "Part 2", state.part2, state.part2Html));
 			if (state.input !== null) panel.append(stored(doc, "Input", state.input));
 		}
 	} else {
@@ -672,11 +672,19 @@ function fileLabel(action) {
 	return "unchanged";
 }
 
-function stored(doc, label, text) {
+function stored(doc, label, text, html) {
 	const block = doc.createElement("details");
 	block.className = "stored";
 	const heading = doc.createElement("summary");
 	heading.textContent = label;
+	if (typeof html === "string" && html !== "") {
+		block.open = true;
+		const view = doc.createElement("div");
+		view.className = "part-html";
+		view.innerHTML = html;
+		block.append(heading, view);
+		return block;
+	}
 	const pre = doc.createElement("pre");
 	pre.textContent = text;
 	block.append(heading, pre);

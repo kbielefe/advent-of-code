@@ -54,7 +54,7 @@ Private leaderboards are out of scope.
 
 ## Brand Commitments
 
-The local app is named Workshop. Its look is taken from ~/source/who-do-i-have: a cream page, a Christmas red header, a gold rule, green accents, Mountains of Christmas for the day title and the wordmark, Inter for the year, dialog titles, labels, and body, a monospace face for stored puzzle text, and Bootstrap-icon snow that is hidden when the user prefers reduced motion. It does not copy adventofcode.com's design or its name.
+The local app is named Workshop. Its look is taken from ~/source/who-do-i-have: a cream page, a Christmas red header, a gold rule, green accents, Mountains of Christmas for the day title and the wordmark, Inter for the year, dialog titles, labels, body, and the rendered puzzle part, a monospace face for code and for a stored page that has no article, and Bootstrap-icon snow that is hidden when the user prefers reduced motion. It does not copy adventofcode.com's design or its name.
 
 A day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid must run both in the local app and on the static site.
 

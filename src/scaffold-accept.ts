@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { partArticle } from "./puzzle-html";
 import {
   scaffoldScope,
   type Part,
@@ -32,10 +33,14 @@ export type ScaffoldDiff = {
   refusal: string | null;
 };
 
-/** The user message is the stored page text. Part 2 follows part 1 when it is stored. */
+/**
+ * The user message is the extracted day article for each stored part.
+ * A page with no day-desc article is sent as stored. Part 2 follows part 1 when it is stored.
+ */
 export function puzzleText(part1: string, part2: string | null): string {
-  if (part2 === null) return part1;
-  return `${part1}\n\n${part2}`;
+  const first = partArticle(part1, 1) ?? part1;
+  if (part2 === null) return first;
+  return `${first}\n\n${partArticle(part2, 2) ?? part2}`;
 }
 
 export function proposalFromModel(text: string): ScaffoldProposal {

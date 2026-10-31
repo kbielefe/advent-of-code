@@ -16,6 +16,7 @@ import {
   type ScaffoldProposal,
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
+import { partArticle } from "./puzzle-html";
 import { scaffoldScope, type Part, type Store } from "./store";
 import { withSpan } from "./telemetry";
 
@@ -58,6 +59,9 @@ export type DayState = {
   locked: boolean;
   part1: string | null;
   part2: string | null;
+  /** Sanitized day article, or null when the stored page has no day-desc article. */
+  part1Html: string | null;
+  part2Html: string | null;
   input: string | null;
   picture: string | null;
   scaffold: ScaffoldView | null;
@@ -279,6 +283,8 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     locked,
     part1,
     part2,
+    part1Html: part1 === null ? null : partArticle(part1, 1),
+    part2Html: part2 === null ? null : partArticle(part2, 2),
     input,
     picture: picture ? picture.bytes.toString("base64") : null,
     scaffold: scaffoldView(store, when.year, when.day),

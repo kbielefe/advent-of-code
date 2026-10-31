@@ -201,6 +201,25 @@ describe("workshop page", () => {
 		expect(targets(page)).toEqual(["page:2", "input"]);
 		const stored = walk(page.getElementById("panel")).find((node) => node.textContent === "<article>not html</article>");
 		expect(stored?.textContent).toBe("<article>not html</article>");
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
+	});
+
+	test("renders one puzzle part without the site chrome", () => {
+		const page = fakeDocument();
+		const article = `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2><p>Count the <em>widgets</em>.</p></article>`;
+		const raw = `<header>site header</header>${article}<footer>site footer</footer><script>alert(1)</script>`;
+		render(page, {
+			...unlocked,
+			part1: raw,
+			part1Html: article,
+			canDownloadPart1: false,
+			canDownloadPart2: true,
+		});
+		const view = walk(page.getElementById("panel")).find((node) => node.className === "part-html");
+		expect(view?.innerHTML).toBe(article);
+		expect(view?.innerHTML).not.toContain("site header");
+		expect(view?.innerHTML).not.toContain("<script");
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent?.includes("site header"))).toBe(false);
 	});
 
 	test("a successful scaffold does not open the prompt", async () => {

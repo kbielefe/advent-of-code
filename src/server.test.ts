@@ -47,6 +47,7 @@ describe("workshop server", () => {
 
 			const day = await get(base, "/api/day?year=2025&day=3");
 			expect(day.part1).toBe("<article>part one</article>");
+			expect(day.part1Html).toBeNull();
 			expect(day.canDownloadPart1).toBe(false);
 			expect(JSON.stringify(day)).not.toContain(SESSION);
 
@@ -537,6 +538,21 @@ describe("workshop server", () => {
 			},
 			{ modelFromKey },
 		);
+	});
+
+	test("the day payload renders the extracted article and keeps the raw page", async () => {
+		const article = `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2><p>Count the <em>widgets</em>.</p><script>alert(1)</script><img src="https://adventofcode.com/favicon.png"></article>`;
+		const raw = `<header>site header</header>${article}<footer>site footer</footer>`;
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			store.putPage({ year: 2025, day: 3, part: 1, text: raw, fetchedAt: UNLOCK });
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.part1).toBe(raw);
+			expect(day.part1Html).toContain("Count the <em>widgets</em>.");
+			expect(day.part1Html).not.toContain("site header");
+			expect(day.part1Html).not.toContain("<script");
+			expect(day.part1Html).not.toContain("<img");
+			expect(day.part1Html).not.toContain("adventofcode.com");
+		});
 	});
 
 	test("the day payload includes the stored picture and null when there is none", async () => {
