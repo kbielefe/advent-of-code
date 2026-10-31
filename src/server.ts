@@ -11,7 +11,9 @@ import {
   diffScaffold,
   proposalFromClient,
   puzzleText,
+  saveSolve,
   scaffoldStages,
+  solveParts,
   type ScaffoldProposal,
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
@@ -76,6 +78,8 @@ export type ScaffoldView = {
   parser: string;
   parts: { part: Part; stub: string }[];
   fixtures: { part: Part; name: string; input: string; expected: string }[];
+  /** The whole Solve.hs module when the day is stored as scaffold files. Null for the older per-part stubs. */
+  solve: string | null;
 };
 
 export type BenchCompile = (input: { parser: string; stub: string }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
@@ -194,6 +198,14 @@ async function handle(
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req);
     await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey);
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/solve") {
+    const body = await readJson(req, MAX_SOURCE);
+    const when = bodyDay(body);
+    const source = field(body, "source");
+    if (typeof source !== "string") throw new Error("Solve.hs must be text.");
+    sendJson(res, 200, saveSolve(store, when.year, when.day, source));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/accept") {
@@ -487,10 +499,30 @@ function scaffoldModel(
 }
 
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {
+  const scope = scaffoldScope(year, day);
+  const parse = store.scaffoldFile(scope, "Parse.hs");
+  const solve = store.scaffoldFile(scope, "Solve.hs");
+  if (parse || solve) {
+    const source = solve?.source ?? "";
+    const listed = solveParts(source);
+    const parts = (listed.length > 0 ? listed : [1 as const]).map((part) => ({ part, stub: source }));
+    return {
+      parser: parse?.source ?? "",
+      solve: source,
+      parts,
+      fixtures: store.scaffoldFixtures(scope).map((fixture) => ({
+        part: fixture.part,
+        name: fixture.name,
+        input: fixture.input,
+        expected: fixture.expected,
+      })),
+    };
+  }
   const parts = store.stubs(year, day).map((stub) => ({ part: stub.part, stub: stub.source }));
   if (parts.length === 0) return null;
   return {
     parser: store.parser(year, day) ?? "",
+    solve: null,
     parts,
     fixtures: store.fixtures(year, day).map((fixture) => ({
       part: fixture.part,

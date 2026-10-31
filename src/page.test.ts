@@ -372,6 +372,34 @@ describe("workshop page", () => {
 		expect(walk(page.getElementById("panel")).some((node) => node.tag === "textarea")).toBe(false);
 	});
 
+	test("an accepted Solve.hs stays editable while the rest of the scaffold is still running", () => {
+		const page = fakeDocument();
+		render(
+			page,
+			{
+				...unlocked,
+				part1: "stored page",
+				canDownloadPart1: false,
+				scaffold: {
+					parser: "module Parse where\nparse = Input\n",
+					solve: "module Solve where\nanswer _ = 0\n",
+					parts: [{ part: 1 as const, stub: "module Solve where\nanswer _ = 0\n" }],
+					fixtures: [],
+				},
+			},
+			{ scaffolding: true },
+		);
+		expect(find(page, "no-scaffold")).toBeUndefined();
+		expect(find(page, "stub")?.tag).toBe("textarea");
+		expect(find(page, "stub")?.value).toContain("answer _ = 0");
+		expect(find(page, "parser")?.innerHTML).toContain("Parse");
+		expect(page.getElementById("run")?.hidden).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Solve.hs")).toBe(true);
+
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
+		expect(find(page, "no-scaffold")).toBeUndefined();
+	});
+
 	test("a scaffolded day shows the read-only parser, the stub, and part 2 inert", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });

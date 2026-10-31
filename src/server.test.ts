@@ -688,6 +688,43 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("an accepted stub module is what the day page edits", async () => {
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			store.putPage({ year: 2025, day: 3, part: 1, text: "page", fetchedAt: UNLOCK });
+			expect(
+				await post(base, "/api/scaffold/accept", {
+					year: 2025,
+					day: 3,
+					proposal: {
+						files: [
+							{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+							{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
+						],
+						fixtures: [],
+						picture: null,
+					},
+				}),
+			).toEqual({ status: 200, body: { ok: true } });
+			const day = await get(base, "/api/day?year=2025&day=3");
+			const scaffold = day.scaffold as { parser: string; solve: string; parts: { part: number }[] };
+			expect(scaffold.parser).toContain("parse = Input");
+			expect(scaffold.solve).toContain("part2 _ = 1");
+			expect(scaffold.parts.map((part) => part.part)).toEqual([1, 2]);
+
+			expect(
+				await post(base, "/api/scaffold/solve", {
+					year: 2025,
+					day: 3,
+					source: "module Solve where\nanswer _ = 4\n",
+				}),
+			).toEqual({ status: 200, body: { ok: true } });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 4");
+			const exported = store.scaffoldFile("2025/3", "Export.hs")?.source ?? "";
+			expect(exported).toContain('foreign export ccall "answer"');
+			expect(exported).not.toContain('foreign export ccall "part2"');
+		});
+	});
+
 	test("the day payload renders the extracted article and keeps the raw page", async () => {
 		const article = `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2><p>Count the <em>widgets</em>.</p><script>alert(1)</script><img src="https://adventofcode.com/favicon.png"></article>`;
 		const raw = `<header>site header</header>${article}<footer>site footer</footer>`;

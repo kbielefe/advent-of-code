@@ -261,6 +261,35 @@ export function acceptScaffold(
   return { ok: true };
 }
 
+/** The human's edit of Solve.hs. Export.hs is rewritten from the stored parser. */
+export function saveSolve(
+  store: Store,
+  year: number,
+  day: number,
+  source: string,
+): { ok: true } | { ok: false; message: string } {
+  if (source.trim() === "") return { ok: false, message: "Solve.hs is empty." };
+  const scope = scaffoldScope(year, day);
+  const existing = store.scaffoldFile(scope, "Solve.hs");
+  const parseSource = store.scaffoldFile(scope, "Parse.hs")?.source ?? null;
+  if (!existing && parseSource === null) return { ok: false, message: "This day has no scaffold." };
+  store.transaction(() => {
+    store.putScaffoldFile({ scope, path: "Solve.hs", role: "human", source });
+    if (parseSource !== null) {
+      store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseSource, source));
+    }
+  });
+  return { ok: true };
+}
+
+/** Parts the stored Solve.hs defines. Part 1 is present whenever the module has text. */
+export function solveParts(source: string): Part[] {
+  const parts: Part[] = [];
+  if (source.trim() !== "") parts.push(1);
+  if (hasPartBinding(source, "part2")) parts.push(2);
+  return parts;
+}
+
 export function pngBytes(picture: string): Buffer {
   const trimmed = picture.trim().replace(/^data:image\/png;base64,/i, "").replace(/\s/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) throw new Error("The picture must be a PNG.");

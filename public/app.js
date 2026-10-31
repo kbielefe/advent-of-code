@@ -242,7 +242,7 @@ export function render(doc, state, session = {}) {
 	const scaffold = !state.locked && state.scaffold?.parts?.length ? state.scaffold : null;
 	const run = doc.getElementById("run");
 	if (run) {
-		run.hidden = scaffold === null;
+		run.hidden = scaffold === null || typeof scaffold.solve === "string";
 		run.disabled = running;
 	}
 	const main = doc.querySelector?.("main");
@@ -282,7 +282,7 @@ export function render(doc, state, session = {}) {
 	if (session.review) panel.append(renderReview(doc, session.review, session.accepting === true));
 
 	if (!scaffold) {
-		if (!state.locked) {
+		if (!state.locked && session.scaffolding !== true) {
 			const empty = doc.createElement("p");
 			empty.id = "no-scaffold";
 			empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
@@ -427,7 +427,10 @@ function renderBench(doc, scaffold, session) {
 	const parts = new Set(scaffold.parts.map((part) => part.part));
 	const part = parts.has(session.part) ? session.part : (scaffold.parts[0]?.part ?? 1);
 	const running = session.running === true;
-	const stub = session.stubs?.[part] ?? scaffold.parts.find((item) => item.part === part)?.stub ?? "";
+	const shared = typeof scaffold.solve === "string";
+	const stub = shared
+		? (typeof session.solve === "string" ? session.solve : scaffold.solve)
+		: (session.stubs?.[part] ?? scaffold.parts.find((item) => item.part === part)?.stub ?? "");
 	const result = session.results?.[part] ?? null;
 	const fixtures = scaffold.fixtures.filter((fixture) => fixture.part === part);
 	const openName = result?.open ?? session.open?.[part] ?? fixtures[0]?.name ?? null;
@@ -460,7 +463,7 @@ function renderBench(doc, scaffold, session) {
 	const stubCard = doc.createElement("section");
 	stubCard.className = "stub-card";
 	const stubHeading = doc.createElement("h2");
-	stubHeading.textContent = "Stub";
+	stubHeading.textContent = shared ? "Solve.hs" : "Stub";
 	const editor = doc.createElement("div");
 	editor.className = "stub-editor";
 	const highlight = doc.createElement("pre");
@@ -474,7 +477,7 @@ function renderBench(doc, scaffold, session) {
 	input.value = stub;
 	input.readOnly = running;
 	input.spellcheck = false;
-	input.setAttribute?.("aria-label", "Answer stub");
+	input.setAttribute?.("aria-label", shared ? "Solve.hs" : "Answer stub");
 	editor.append(highlight, input);
 	stubCard.append(stubHeading, editor);
 	code.append(stubCard);
@@ -744,7 +747,7 @@ function boot(doc) {
 	let busy = false;
 	let ticking = 0;
 	let saveTimer = 0;
-	const bench = { part: 1, stubs: {}, open: {}, results: {}, running: false };
+	const bench = { part: 1, stubs: {}, solve: null, open: {}, results: {}, running: false };
 	let review = null;
 	let scaffolding = false;
 	let accepting = false;
@@ -802,10 +805,12 @@ function boot(doc) {
 
 	doc.getElementById("panel").addEventListener("input", (event) => {
 		if (event.target?.id !== "stub" || bench.running) return;
-		bench.stubs[bench.part] = event.target.value;
+		if (typeof state?.scaffold?.solve === "string") bench.solve = event.target.value;
+		else bench.stubs[bench.part] = event.target.value;
 		const highlight = doc.getElementById("stub-highlight");
 		if (highlight) highlight.innerHTML = `${highlightHaskell(event.target.value)}\n`;
-		scheduleSave(bench.part, event.target.value);
+		if (typeof state?.scaffold?.solve === "string") scheduleSolveSave(event.target.value);
+		else scheduleSave(bench.part, event.target.value);
 	});
 
 	doc.getElementById("panel").addEventListener(
@@ -867,6 +872,7 @@ function boot(doc) {
 			running: bench.running,
 			part: bench.part,
 			stubs: bench.stubs,
+			solve: bench.solve,
 			open: bench.open,
 			results: bench.results,
 			review,
@@ -1087,6 +1093,26 @@ function boot(doc) {
 		}
 	}
 
+	function scheduleSolveSave(source) {
+		window.clearTimeout(saveTimer);
+		saveTimer = window.setTimeout(() => {
+			void postJson("/api/scaffold/solve", { year: state.year, day: state.day, source }).then((result) => {
+				if (scaffolding) return;
+				const notice = doc.getElementById("notice");
+				if (!result.ok && !bench.running) {
+					notice.dataset.hold = "save";
+					notice.classList.remove("quiet");
+					notice.textContent = result.message ?? "Solve.hs was not saved.";
+					return;
+				}
+				if (result.ok && notice.dataset.hold === "save") {
+					notice.dataset.hold = "";
+					notice.textContent = "";
+				}
+			});
+		}, 400);
+	}
+
 	function scheduleSave(part, source) {
 		window.clearTimeout(saveTimer);
 		saveTimer = window.setTimeout(() => {
@@ -1162,6 +1188,7 @@ function boot(doc) {
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));
+			bench.solve = null;
 			bench.open = {};
 			bench.results = {};
 			bench.running = false;
