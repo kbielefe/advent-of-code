@@ -39,8 +39,90 @@ export function formatClock(ms) {
 	return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
+/** How much thinking stays on the page. Older text scrolls off the top of the box. */
+export const THINKING_LIMIT = 12_000;
+
+/** The status line for one scaffold update. The clock stays on the notice beside it. */
+export function scaffoldLabel(update, previous = "Asking the model") {
+	if (update?.phase === "connected") return "Waiting for the model";
+	if (update?.phase === "thinking") return "Thinking";
+	if (update?.phase === "writing") return "Writing the scaffold";
+	return previous;
+}
+
+/** Characters written so far, for the notice. Empty unless the model is writing. */
+export function scaffoldCount(update) {
+	if (update?.phase !== "writing") return "";
+	const written = Number(update.written) || 0;
+	return written > 0 ? `${written.toLocaleString("en-US")} characters` : "";
+}
+
+/** Show the model's thinking. A long trace keeps the newest part. */
+export function paintThinking(box, text) {
+	if (!box) return;
+	const full = typeof text === "string" ? text : "";
+	const shown = full.length > THINKING_LIMIT ? full.slice(-THINKING_LIMIT) : full;
+	box.hidden = shown === "";
+	box.textContent = shown;
+	if (shown !== "" && typeof box.scrollTop === "number") box.scrollTop = box.scrollHeight || 0;
+}
+
+/** Read a scaffold response. JSON is a finished result. An event stream reports updates first. */
+export async function readScaffoldResponse(response, onUpdate) {
+	const type = response.headers.get("content-type") ?? "";
+	if (!type.includes("text/event-stream")) {
+		const payload = await response.json();
+		if (!response.ok && payload?.ok !== false) {
+			return { ok: false, message: payload?.message ?? "The request failed." };
+		}
+		return payload;
+	}
+	const reader = response.body?.getReader();
+	if (!reader) return { ok: false, message: "The scaffold was not prepared." };
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let result = null;
+	const take = (event, data) => {
+		if (event === "update") onUpdate?.(data);
+		else if (event === "result") result = data;
+	};
+	while (true) {
+		const next = await reader.read();
+		if (next.done) break;
+		buffer += decoder.decode(next.value, { stream: true });
+		buffer = takeScaffoldSse(buffer, take);
+	}
+	buffer += decoder.decode();
+	if (buffer.trim() !== "") takeScaffoldSse(`${buffer}\n\n`, take);
+	return result ?? { ok: false, message: "The scaffold was not prepared." };
+}
+
+function takeScaffoldSse(buffer, onEvent) {
+	let text = buffer;
+	let held = "";
+	if (text.endsWith("\r")) {
+		held = "\r";
+		text = text.slice(0, -1);
+	}
+	text = text.replace(/\r\n/g, "\n");
+	const parts = text.split("\n\n");
+	const rest = (parts.pop() ?? "") + held;
+	for (const part of parts) {
+		if (part.trim() === "" || part.startsWith(":")) continue;
+		let event = "message";
+		const dataLines = [];
+		for (const line of part.split("\n")) {
+			if (line.startsWith("event:")) event = line.slice(6).trim();
+			else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+		}
+		if (dataLines.length === 0) continue;
+		onEvent(event, JSON.parse(dataLines.join("\n")));
+	}
+	return rest;
+}
+
 /** Show the scaffold wait. Later calls with the same notice only move the clock. */
-export function paintWait(doc, notice, label, elapsedMs) {
+export function paintWait(doc, notice, label, elapsedMs, detail = "") {
 	notice.dataset.hold = "scaffold";
 	notice.classList.add("is-working");
 	notice.classList.remove("quiet");
@@ -48,26 +130,32 @@ export function paintWait(doc, notice, label, elapsedMs) {
 	notice.setAttribute("aria-busy", "true");
 	let copy = notice.querySelector(".notice-copy");
 	let clock = notice.querySelector(".notice-clock");
-	if (!copy || !clock || !notice.querySelector(".notice-rule")) {
+	let count = notice.querySelector(".notice-count");
+	if (!copy || !clock || !count || !notice.querySelector(".notice-rule")) {
 		copy = doc.createElement("span");
 		copy.className = "notice-copy";
 		copy.setAttribute("role", "status");
 		clock = doc.createElement("span");
 		clock.className = "notice-clock";
 		clock.setAttribute("aria-hidden", "true");
+		count = doc.createElement("span");
+		count.className = "notice-count";
+		count.setAttribute("aria-hidden", "true");
 		const rule = doc.createElement("span");
 		rule.className = "notice-rule";
 		rule.setAttribute("aria-hidden", "true");
-		notice.replaceChildren(copy, clock, rule);
+		notice.replaceChildren(copy, clock, count, rule);
 	}
 	copy.textContent = label;
 	clock.textContent = formatClock(elapsedMs);
+	count.textContent = detail;
+	count.hidden = detail === "";
 }
 
 export async function runScaffold(io, prompt) {
 	const attempt = async () => {
 		prompt.onAttempt?.();
-		return io.scaffold();
+		return io.scaffold((update) => prompt.onUpdate?.(update));
 	};
 	const first = await attempt();
 	if (!needsKey(first)) return first;
@@ -601,6 +689,12 @@ function boot(doc) {
 	let review = null;
 	let scaffolding = false;
 	let waitTimer = 0;
+	let waitLabel = "Asking the model";
+	let waitDetail = "";
+	let waitStarted = 0;
+	let thinking = "";
+	let thinkingGen = 0;
+	let thinkingQueued = false;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
@@ -693,8 +787,8 @@ function boot(doc) {
 		saveSession(sessionId) {
 			return postJson("/api/session", { sessionId });
 		},
-		scaffold() {
-			return postJson("/api/scaffold", { year: state.year, day: state.day });
+		scaffold(onUpdate) {
+			return postScaffold("/api/scaffold", { year: state.year, day: state.day }, onUpdate);
 		},
 		saveKey(apiKey) {
 			return postJson("/api/xai-key", { apiKey });
@@ -716,16 +810,51 @@ function boot(doc) {
 
 	function startWait(label) {
 		window.clearInterval(waitTimer);
+		waitLabel = label;
+		waitDetail = "";
+		waitStarted = Date.now();
 		const notice = doc.getElementById("notice");
-		const started = Date.now();
-		const tick = () => paintWait(doc, notice, label, Date.now() - started);
+		const tick = () => paintWait(doc, notice, waitLabel, Date.now() - waitStarted, waitDetail);
 		tick();
 		waitTimer = window.setInterval(tick, 1000);
+	}
+
+	function showUpdate(update) {
+		if (typeof update?.thinking === "string" && update.thinking !== "") appendThinking(update.thinking);
+		waitLabel = scaffoldLabel(update, waitLabel);
+		waitDetail = update?.phase === "writing" ? scaffoldCount(update) : "";
+		paintWait(doc, doc.getElementById("notice"), waitLabel, Math.max(0, Date.now() - waitStarted), waitDetail);
+	}
+
+	function appendThinking(piece) {
+		thinking += piece;
+		if (thinking.length > THINKING_LIMIT) thinking = thinking.slice(-THINKING_LIMIT);
+		const gen = thinkingGen;
+		if (thinkingQueued) return;
+		thinkingQueued = true;
+		const paint = () => {
+			thinkingQueued = false;
+			if (gen !== thinkingGen) return;
+			paintThinking(doc.getElementById("scaffold-thinking"), thinking);
+		};
+		if (typeof requestAnimationFrame === "function") requestAnimationFrame(paint);
+		else paint();
+	}
+
+	function clearThinking() {
+		thinking = "";
+		thinkingGen += 1;
+		thinkingQueued = false;
+		const box = doc.getElementById("scaffold-thinking");
+		if (!box) return;
+		box.textContent = "";
+		box.hidden = true;
 	}
 
 	function pauseWait() {
 		window.clearInterval(waitTimer);
 		waitTimer = 0;
+		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.classList.remove("is-working");
 		notice.removeAttribute("aria-live");
@@ -748,6 +877,7 @@ function boot(doc) {
 		if (busy || bench.running || !state) return;
 		busy = true;
 		scaffolding = true;
+		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
 		render(doc, state, session());
@@ -755,6 +885,9 @@ function boot(doc) {
 			const result = await runScaffold(io, {
 				onAttempt() {
 					startWait("Asking the model");
+				},
+				onUpdate(update) {
+					showUpdate(update);
 				},
 				open() {
 					pauseWait();
@@ -776,6 +909,7 @@ function boot(doc) {
 				return;
 			}
 			review = { proposal: result.proposal, diff: result.diff };
+			clearThinking();
 			stopWait("");
 		} catch (error) {
 			review = null;
@@ -980,6 +1114,15 @@ function wasmBytes(base64) {
 	const bytes = new Uint8Array(binary.length);
 	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
 	return bytes;
+}
+
+async function postScaffold(url, body, onUpdate) {
+	const response = await fetch(url, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	return readScaffoldResponse(response, onUpdate);
 }
 
 async function postJson(url, body) {

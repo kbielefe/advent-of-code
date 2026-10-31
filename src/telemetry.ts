@@ -1,7 +1,13 @@
 import { metrics, trace, logs, SpanKind, SpanStatusCode, type Attributes, type Span } from "@opentelemetry/api";
 import { SeverityNumber } from "@opentelemetry/api";
 
-const SERVICE = "workshop";
+export const SERVICE = "workshop";
+
+/** Prefix an operation. Traces share one MLflow experiment, and this service name stays on the resource. */
+export function spanName(operation: string): string {
+  const prefix = `${SERVICE} `;
+  return operation.startsWith(prefix) ? operation : `${prefix}${operation}`;
+}
 
 const chatErrors = new WeakMap<Span, string>();
 
@@ -12,7 +18,7 @@ export async function withSpan<T>(
   fn: (span: Span) => Promise<T>,
   kind: SpanKind = SpanKind.INTERNAL,
 ): Promise<T> {
-  return trace.getTracer(SERVICE).startActiveSpan(name, { kind, attributes }, async (span) => {
+  return trace.getTracer(SERVICE).startActiveSpan(spanName(name), { kind, attributes }, async (span) => {
     try {
       return await fn(span);
     } catch (error) {
@@ -40,7 +46,7 @@ export async function observeChat<T>(model: string, inputCharacters: number, fn:
     "gen_ai.usage.input_characters": inputCharacters,
   };
   const started = performance.now();
-  return trace.getTracer(SERVICE).startActiveSpan(`chat ${model}`, { kind: SpanKind.CLIENT, attributes: labels }, async (span) => {
+  return trace.getTracer(SERVICE).startActiveSpan(spanName(`chat ${model}`), { kind: SpanKind.CLIENT, attributes: labels }, async (span) => {
     let failed = false;
     try {
       return await fn(span);
@@ -76,10 +82,47 @@ export async function observeChat<T>(model: string, inputCharacters: number, fn:
   });
 }
 
-/** Remember why a chat call failed. The type is a name such as `TimeoutError`, not a response body. */
+/** Remember why a chat call failed. The type is a name such as `HeadersTimeout`, not a response body. */
 export function noteChatError(span: Span, type: string): void {
   chatErrors.set(span, type);
   span.setAttribute("error.type", type);
+}
+
+export type StreamLive = {
+  phase: "headers" | "connected" | "thinking" | "writing";
+  chunks: number;
+  reasoningCharacters: number;
+  contentCharacters: number;
+  headersMs?: number;
+  firstChunkMs?: number;
+};
+
+/**
+ * Record that a scaffold stream is still moving.
+ * Counts and the phase only. The thinking text and the scaffold body stay off the log.
+ */
+export function recordStreamProgress(span: Span, model: string, live: StreamLive): void {
+  const attributes: Attributes = {
+    "gen_ai.operation.name": "chat",
+    "gen_ai.provider.name": "xai",
+    "gen_ai.request.model": model,
+    "scaffold.stream.phase": live.phase,
+    "scaffold.stream.chunks": live.chunks,
+    "scaffold.stream.reasoning_characters": live.reasoningCharacters,
+    "scaffold.stream.content_characters": live.contentCharacters,
+  };
+  if (live.headersMs !== undefined) attributes["scaffold.stream.headers_ms"] = live.headersMs;
+  span.setAttribute("scaffold.stream.phase", live.phase);
+  span.setAttribute("scaffold.stream.chunks", live.chunks);
+  span.setAttribute("scaffold.stream.reasoning_characters", live.reasoningCharacters);
+  span.setAttribute("scaffold.stream.content_characters", live.contentCharacters);
+  span.addEvent("scaffold.stream.progress", attributes);
+  logs.getLogger(SERVICE).emit({
+    severityNumber: SeverityNumber.INFO,
+    severityText: "INFO",
+    body: `chat ${model} ${live.phase} ${live.chunks} chunks`,
+    attributes,
+  });
 }
 
 export type ChatUsage = {

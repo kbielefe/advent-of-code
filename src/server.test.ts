@@ -192,6 +192,7 @@ describe("workshop server", () => {
 		const http = recorder();
 		await withServer(UNLOCK, http.get, async ({ base }) => {
 			const html = await fetch(`${base}/`).then((response) => response.text());
+			expect(html).toContain('rel="icon" href="/favicon.svg"');
 			expect(html).toContain('id="run"');
 			expect(html).toContain('id="session-dialog"');
 			expect(html).toContain('id="key-dialog"');
@@ -203,6 +204,9 @@ describe("workshop server", () => {
 			expect(css).toContain("@media (max-width: 800px)");
 			expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 			expect(css).toContain(".snow");
+			const icon = await fetch(`${base}/favicon.svg`);
+			expect(icon.headers.get("content-type")).toBe("image/svg+xml");
+			expect(await icon.text()).toContain("#a93226");
 			const snow = await fetch(`${base}/snow.js`).then((response) => response.text());
 			expect(snow).toContain("export function renderSnow");
 			expect(http.calls).toEqual([]);
@@ -366,6 +370,82 @@ describe("workshop server", () => {
 				});
 				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
 				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
+			},
+			{ model },
+		);
+	});
+
+	test("scaffolding streams thinking before the model finishes", async () => {
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const model: ModelComplete = async (_input, onProgress) => {
+			onProgress?.({ phase: "thinking", thinking: "Count the rows." });
+			await gate;
+			return JSON.stringify({
+				files: [
+					{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+					{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+					{ path: "Draw.js", source: "export function mount() {}\n" },
+				],
+				fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+				picture: PNG,
+			});
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				expect(response.headers.get("content-type")).toContain("text/event-stream");
+				const reader = response.body?.getReader();
+				if (!reader) throw new Error("no stream");
+				const decoder = new TextDecoder();
+				try {
+					const first = await Promise.race([
+						reader.read(),
+						new Promise<never>((_, reject) => setTimeout(() => reject(new Error("thinking was not streamed")), 500)),
+					]);
+					const chunk = decoder.decode(first.value);
+					expect(chunk).toContain("Count the rows.");
+					expect(chunk).not.toContain("event: result");
+					release();
+					let rest = "";
+					while (true) {
+						const next = await reader.read();
+						if (next.done) break;
+						rest += decoder.decode(next.value, { stream: true });
+					}
+					expect(rest).toContain('"ok":true');
+					expect(`${chunk}${rest}`).not.toContain("stored page");
+				} finally {
+					release();
+				}
+			},
+			{ model },
+		);
+	});
+
+	test("a model failure arrives on the scaffold stream", async () => {
+		const model: ModelComplete = async (_input, onProgress) => {
+			onProgress?.({ phase: "connected" });
+			throw new Error("The model sent no response before the connection gave up.");
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
+					status: 200,
+					body: { ok: false, message: "The model sent no response before the connection gave up." },
+				});
 			},
 			{ model },
 		);
@@ -551,7 +631,31 @@ async function post(base: string, path: string, body: unknown): Promise<{ status
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
 	});
-	return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+	return { status: response.status, body: await responseBody(response) };
+}
+
+async function responseBody(response: Response): Promise<Record<string, unknown>> {
+	const type = response.headers.get("content-type") ?? "";
+	if (!type.includes("text/event-stream")) return (await response.json()) as Record<string, unknown>;
+	const result = parseSse(await response.text()).find((event) => event.event === "result");
+	if (!result) throw new Error("The scaffold stream has no result.");
+	return result.data;
+}
+
+function parseSse(text: string): { event: string; data: Record<string, unknown> }[] {
+	return text
+		.replace(/\r\n/g, "\n")
+		.split("\n\n")
+		.filter((part) => part.trim() !== "")
+		.map((part) => {
+			let event = "message";
+			const dataLines: string[] = [];
+			for (const line of part.split("\n")) {
+				if (line.startsWith("event:")) event = line.slice(6).trim();
+				else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+			}
+			return { event, data: JSON.parse(dataLines.join("\n")) as Record<string, unknown> };
+		});
 }
 
 async function waitFor(ready: () => boolean): Promise<void> {

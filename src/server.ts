@@ -13,7 +13,6 @@ import {
   proposalFromModel,
   puzzleText,
   scaffoldPrompt,
-  type ScaffoldDiff,
   type ScaffoldProposal,
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
@@ -36,6 +35,7 @@ const STATIC: Record<string, string> = {
   "/highlight.js": "highlight.js",
   "/wasm-run.js": "wasm-run.js",
   "/snow.js": "snow.js",
+  "/favicon.svg": "favicon.svg",
   "/grid": "grid.html",
   "/grid.html": "grid.html",
   "/grid.js": "grid.js",
@@ -47,6 +47,7 @@ const TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".wasm": "application/wasm",
+  ".svg": "image/svg+xml",
 };
 
 export type DayState = {
@@ -189,7 +190,7 @@ async function handle(
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req);
-    sendJson(res, 200, await prepareScaffold(store, bodyDay(body), now(), model, modelFromKey));
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/accept") {
@@ -354,55 +355,103 @@ function field(body: unknown, key: string): unknown {
   return (body as Record<string, unknown>)[key];
 }
 
-async function prepareScaffold(
+async function serveScaffold(
+  res: ServerResponse,
   store: Store,
   when: { year: number; day: number },
   now: Date,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
-): Promise<{ ok: false; message: string; reason?: string } | { ok: true; proposal: ScaffoldProposal; diff: ScaffoldDiff }> {
-  return withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
-    const finish = (outcome: string, failed = false) => {
+): Promise<void> {
+  await withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
+    const finish = (outcome: string, message?: string) => {
       span.setAttribute("scaffold.outcome", outcome);
-      if (failed) span.setStatus({ code: SpanStatusCode.ERROR });
+      if (message) span.setStatus({ code: SpanStatusCode.ERROR, message });
     };
     if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
       finish("locked");
-      return { ok: false, message: "This day is still locked." };
+      sendJson(res, 200, { ok: false, message: "This day is still locked." });
+      return;
     }
     const part1 = store.page(when.year, when.day, 1)?.text ?? null;
     if (part1 === null) {
       finish("no-page");
-      return { ok: false, message: "Download the page before scaffolding." };
+      sendJson(res, 200, { ok: false, message: "Download the page before scaffolding." });
+      return;
     }
     const complete = scaffoldModel(store, model, modelFromKey);
     if (!complete) {
       finish("no-key");
-      return { ok: false, reason: "no-key", message: "The xAI key is not set." };
+      sendJson(res, 200, { ok: false, reason: "no-key", message: "The xAI key is not set." });
+      return;
     }
     const part2 = store.page(when.year, when.day, 2)?.text ?? null;
     span.setAttribute("scaffold.part2", part2 !== null);
+    const client = new AbortController();
+    const write = startScaffoldStream(res, client);
+    res.on("close", () => {
+      if (!res.writableEnded) client.abort();
+    });
     let raw: string;
     try {
-      raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
+      raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2), signal: client.signal }, (progress) => {
+        write("update", progress);
+      });
     } catch (error) {
-      finish("model-error", true);
+      if (client.signal.aborted || res.writableEnded) {
+        finish("client-closed");
+        endStream(res);
+        return;
+      }
       const message = error instanceof Error ? error.message : "The model request failed.";
-      return { ok: false, message };
+      finish("model-error", message);
+      write("result", { ok: false, message });
+      endStream(res);
+      return;
     }
     let proposal: ScaffoldProposal;
     try {
       proposal = proposalFromModel(raw);
     } catch (error) {
-      finish("unparsed", true);
       const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
-      return { ok: false, message };
+      finish("unparsed", message);
+      write("result", { ok: false, message });
+      endStream(res);
+      return;
     }
     finish("proposed");
     span.setAttribute("scaffold.file_count", proposal.files.length);
     span.setAttribute("scaffold.fixture_count", proposal.fixtures.length);
-    return { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) };
+    write("result", { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) });
+    endStream(res);
   });
+}
+
+function endStream(res: ServerResponse): void {
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.end();
+  } catch {
+    // The browser already went away.
+  }
+}
+
+function startScaffoldStream(res: ServerResponse, client: AbortController): (event: string, data: unknown) => void {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    "x-accel-buffering": "no",
+    "x-content-type-options": "nosniff",
+  });
+  res.socket?.setNoDelay(true);
+  return (event, data) => {
+    if (res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      client.abort();
+    }
+  };
 }
 
 function scaffoldModel(

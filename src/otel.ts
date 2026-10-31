@@ -1,9 +1,10 @@
+import type { Span } from "@opentelemetry/api";
 import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";
 import { UndiciInstrumentation } from "@opentelemetry/instrumentation-undici";
 import { NodeSDK } from "@opentelemetry/sdk-node";
-import type { IncomingMessage } from "node:http";
+import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
+import { SERVICE, spanName } from "./telemetry";
 
-const SERVICE = "workshop";
 const HTTP_PROTOCOLS = new Set(["http/protobuf", "http"]);
 
 export type TelemetryTarget = {
@@ -45,7 +46,11 @@ export function setupTelemetry(): { shutdown: () => Promise<void> } | undefined 
   }
   const sdk = new NodeSDK({
     instrumentations: [
-      new HttpInstrumentation({ ignoreIncomingRequestHook: ignoreIncoming }),
+      new HttpInstrumentation({
+        ignoreIncomingRequestHook: ignoreIncoming,
+        requestHook: nameIncoming,
+        applyCustomAttributesOnSpan: nameIncoming,
+      }),
       new UndiciInstrumentation({ requireParentforSpans: true }),
     ],
   });
@@ -54,6 +59,21 @@ export function setupTelemetry(): { shutdown: () => Promise<void> } | undefined 
   shutdownFn = () => sdk.shutdown();
   console.log(`OpenTelemetry on (${target.serviceName} → ${target.endpoint})`);
   return { shutdown: shutdownFn };
+}
+
+/** The trace list shows the root span. Name it with the project, the method, and the path. */
+export function incomingSpanName(method: string | undefined, url: string | undefined): string {
+  const path = (url ?? "/").split("?")[0] || "/";
+  return spanName(`${method || "GET"} ${path}`);
+}
+
+function nameIncoming(
+  span: Span,
+  request: ClientRequest | IncomingMessage,
+  _response?: IncomingMessage | ServerResponse,
+): void {
+  if (!("url" in request)) return;
+  span.updateName(incomingSpanName(request.method, request.url));
 }
 
 /** Skip the one-second day poll and every static file. API calls other than that poll stay. */

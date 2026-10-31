@@ -6,10 +6,15 @@ import {
 	formatClock,
 	needsKey,
 	needsSession,
+	paintThinking,
 	paintWait,
+	readScaffoldResponse,
 	render,
 	runDownload,
 	runScaffold,
+	scaffoldCount,
+	scaffoldLabel,
+	THINKING_LIMIT,
 } from "../public/app.js";
 
 const unlocked = {
@@ -465,6 +470,51 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
 	});
 
+	test("a scaffold stream shows thinking before the result", async () => {
+		const updates: unknown[] = [];
+		const response = new Response(
+			new ReadableStream({
+				start(controller) {
+					const encode = new TextEncoder();
+					controller.enqueue(encode.encode('event: update\ndata: {"phase":"thinking","thi'));
+					controller.enqueue(encode.encode('nking":"Count the rows."}\n\n'));
+					controller.enqueue(encode.encode('event: update\ndata: {"phase":"writing","written":12}\n\n'));
+					controller.enqueue(encode.encode('event: result\ndata: {"ok":true,"proposal":{},"diff":{}}\n\n'));
+					controller.close();
+				},
+			}),
+			{ status: 200, headers: { "content-type": "text/event-stream" } },
+		);
+		await expect(readScaffoldResponse(response, (update: unknown) => updates.push(update))).resolves.toEqual({
+			ok: true,
+			proposal: {},
+			diff: {},
+		});
+		expect(updates).toEqual([
+			{ phase: "thinking", thinking: "Count the rows." },
+			{ phase: "writing", written: 12 },
+		]);
+		expect(scaffoldLabel({ phase: "connected" })).toBe("Waiting for the model");
+		expect(scaffoldLabel({ phase: "thinking" })).toBe("Thinking");
+		expect(scaffoldLabel({ phase: "writing", written: 1200 })).toBe("Writing the scaffold");
+		expect(scaffoldCount({ phase: "writing", written: 1200 })).toBe("1,200 characters");
+		expect(scaffoldCount({ phase: "thinking" })).toBe("");
+	});
+
+	test("thinking on the page keeps the newest part", () => {
+		const box = { hidden: true, textContent: "", scrollTop: 0, scrollHeight: 40 };
+		paintThinking(box, "");
+		expect(box.hidden).toBe(true);
+		paintThinking(box, "Count the rows.");
+		expect(box.hidden).toBe(false);
+		expect(box.textContent).toBe("Count the rows.");
+		expect(box.scrollTop).toBe(40);
+		paintThinking(box, `x${"y".repeat(THINKING_LIMIT)}`);
+		expect(box.textContent?.endsWith("y")).toBe(true);
+		expect(box.textContent?.startsWith("x")).toBe(false);
+		expect(box.textContent?.length).toBe(THINKING_LIMIT);
+	});
+
 	test("the scaffold wait shows elapsed time and does not rebuild the clock", () => {
 		expect(formatClock(0)).toBe("0:00");
 		expect(formatClock(65_000)).toBe("1:05");
@@ -664,15 +714,34 @@ function fakeDocument() {
 	};
 }
 
+interface WaitNode {
+	tag: string;
+	className: string;
+	textContent: string;
+	dataset: Record<string, string>;
+	attrs: Record<string, string>;
+	children: WaitNode[];
+	hidden?: boolean;
+	classList: {
+		add: (...names: string[]) => void;
+		remove: (...names: string[]) => void;
+		contains: (name: string) => boolean;
+	};
+	setAttribute: (name: string, value: string) => void;
+	getAttribute: (name: string) => string | null;
+	querySelector: (selector: string) => WaitNode | null;
+	replaceChildren: (...children: WaitNode[]) => void;
+}
+
 function elementDocument() {
-	function make(tag: string) {
-		const node = {
+	function make(tag: string): WaitNode {
+		const node: WaitNode = {
 			tag,
 			className: "",
 			textContent: "",
-			dataset: {} as Record<string, string>,
-			attrs: {} as Record<string, string>,
-			children: [] as ReturnType<typeof make>[],
+			dataset: {},
+			attrs: {},
+			children: [],
 			classList: {
 				add(...names: string[]) {
 					const current = new Set(node.className.split(/\s+/).filter(Boolean));
@@ -700,7 +769,7 @@ function elementDocument() {
 				const className = selector.startsWith(".") ? selector.slice(1) : "";
 				return node.children.find((child) => child.className === className) ?? null;
 			},
-			replaceChildren(...children: ReturnType<typeof make>[]) {
+			replaceChildren(...children: WaitNode[]) {
 				node.children = children;
 			},
 		};

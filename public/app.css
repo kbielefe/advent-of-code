@@ -390,10 +390,15 @@ h1 {
 	container-type: inline-size;
 }
 
-.notice-clock {
+.notice-clock,
+.notice-count {
 	color: var(--color-christmas-green);
 	font-variant-numeric: tabular-nums;
 	font-weight: 600;
+}
+
+.notice-count {
+	color: var(--color-muted);
 }
 
 .notice-rule {
@@ -405,6 +410,27 @@ h1 {
 	border-radius: 1px;
 	background: var(--color-christmas-gold);
 	animation: rule-travel 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+.thinking {
+	max-height: 9.5rem;
+	overflow: auto;
+	margin: 0.35rem 0 0;
+	padding: 0.75rem 0.9rem;
+	border: 1px solid var(--color-line);
+	border-radius: 0.7rem;
+	background: var(--color-card);
+	color: var(--color-muted);
+	font-family: var(--font-reading);
+	font-size: var(--text-meta);
+	font-weight: 400;
+	line-height: 1.45;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.thinking[hidden] {
+	display: none;
 }
 
 @keyframes rule-travel {

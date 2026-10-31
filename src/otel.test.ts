@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "vitest";
-import { resolveTelemetryEnv, type TelemetryTarget } from "./otel";
+import { incomingSpanName, resolveTelemetryEnv, type TelemetryTarget } from "./otel";
+import { spanName } from "./telemetry";
 
 const KEYS = [
   "OTEL_SDK_DISABLED",
@@ -40,6 +41,13 @@ describe("telemetry endpoint", () => {
     expect(resolveTelemetryEnv()?.endpoint).toBe("http://127.0.0.1:4318");
     process.env.OTEL_SDK_DISABLED = "true";
     expect(resolveTelemetryEnv()).toBeUndefined();
+  });
+
+  test("names the root span with the project and the path", () => {
+    expect(spanName("scaffold.accept")).toBe("workshop scaffold.accept");
+    expect(spanName("workshop scaffold")).toBe("workshop scaffold");
+    expect(incomingSpanName("POST", "/api/scaffold?year=2025&day=1")).toBe("workshop POST /api/scaffold");
+    expect(incomingSpanName(undefined, undefined)).toBe("workshop GET /");
   });
 
   test("does not invent an endpoint for an unsupported protocol", () => {

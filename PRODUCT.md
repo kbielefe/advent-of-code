@@ -36,7 +36,7 @@ Work continues in this repo on master. The `haskell` branch is history. The 2015
 
 Puzzle prose, personal inputs, examples, generated pictures, and fixtures stay in the gitignored local store `advent.db`. Scratch inputs are named local inputs and do not replace the cached official input. Part 2 is a second download of the page, after part 1, and only adds part 2 scaffolding.
 
-Karl accepts a diff of a scaffold before it is written. The local server calls the xAI API at `https://api.x.ai/v1`. The key is in the local database, and the page asks for it.
+Karl accepts a diff of a scaffold before it is written. While the model works, the page shows its thinking. The local server calls the xAI API at `https://api.x.ai/v1`. The key is in the local database, and the page asks for it.
 
 He copies the shown answer and submits it on adventofcode.com, then records correct, incorrect, high, or low. High and low apply when the answer is numeric. The app remembers every guess and warns when a guess is already known to be wrong.
 

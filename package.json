@@ -24,6 +24,7 @@
     "@opentelemetry/exporter-trace-otlp-http": "^0.300.0",
     "@opentelemetry/instrumentation-http": "^0.300.0",
     "@opentelemetry/instrumentation-undici": "^0.34.0",
-    "@opentelemetry/sdk-node": "^0.300.0"
+    "@opentelemetry/sdk-node": "^0.300.0",
+    "undici": "^7.29.0"
   }
 }

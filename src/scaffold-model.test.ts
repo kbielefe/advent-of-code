@@ -1,14 +1,17 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SpanStatusCode, trace } from "@opentelemetry/api";
+import { logs, SpanStatusCode, trace } from "@opentelemetry/api";
+import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } from "@opentelemetry/sdk-logs";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { loadEnv } from "./env";
-import { CHAT_TIMEOUT_MS, xaiModel } from "./scaffold-model";
+import { CHAT_TIMEOUT_MS, STREAM_LOG_MS, chatLimits, xaiModel } from "./scaffold-model";
 
 const spans = new InMemorySpanExporter();
 trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] }));
+const logExport = new InMemoryLogRecordExporter();
+logs.setGlobalLoggerProvider(new LoggerProvider({ processors: [new SimpleLogRecordProcessor({ exporter: logExport })] }));
 
 describe("xAI model", () => {
 	test("sends the page text to the chat API and does not call the network from this test", async () => {
@@ -28,9 +31,13 @@ describe("xAI model", () => {
 		expect(headers.get("authorization")).toBe("Bearer secret-key");
 		const body = JSON.parse(String(calls[0]?.init.body)) as {
 			model: string;
+			stream?: boolean;
+			stream_options?: { include_usage?: boolean };
 			messages: { role: string; content: string }[];
 		};
 		expect(body.model).toBe("grok-4.7");
+		expect(body.stream).toBe(true);
+		expect(body.stream_options).toEqual({ include_usage: true });
 		expect(body.messages).toEqual([
 			{ role: "system", content: "rules" },
 			{ role: "user", content: "stored page" },
@@ -55,7 +62,7 @@ describe("xAI model", () => {
 			)) as typeof fetch;
 		const complete = xaiModel({ apiKey: "secret-key-SENTINEL", fetch: fetchImpl });
 		await expect(complete({ system: "rules-SENTINEL", user: "stored-page-SENTINEL" })).resolves.toBe('{"files":[]}');
-		const span = spans.getFinishedSpans().find((item) => item.name === "chat grok-4.7");
+		const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
 		expect(span).toBeDefined();
 		expect(span?.attributes).toMatchObject({
 			"gen_ai.operation.name": "chat",
@@ -86,7 +93,7 @@ describe("xAI model", () => {
 		await expect(complete({ system: "rules-SENTINEL", user: "stored-page-SENTINEL" })).rejects.toThrow(
 			"The model request failed (401).",
 		);
-		const span = spans.getFinishedSpans().find((item) => item.name === "chat grok-4.7");
+		const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
 		expect(span?.status.code).toBe(SpanStatusCode.ERROR);
 		expect(span?.attributes["http.response.status_code"]).toBe(401);
 		expect(span?.attributes["error.type"]).toBe("HTTP 401");
@@ -98,6 +105,125 @@ describe("xAI model", () => {
 
 	test("keeps a scaffold chat open long enough for a reasoning model", () => {
 		expect(CHAT_TIMEOUT_MS).toBe(10 * 60 * 1000);
+	});
+
+	test("keeps undici from closing a quiet stream at its 300 second default", () => {
+		expect(STREAM_LOG_MS).toBe(15_000);
+		expect(chatLimits(CHAT_TIMEOUT_MS)).toEqual({
+			headersTimeout: CHAT_TIMEOUT_MS,
+			bodyTimeout: CHAT_TIMEOUT_MS,
+			connectTimeout: 30_000,
+		});
+	});
+
+	test("streams thinking to the page and keeps it out of the trace", async () => {
+		spans.reset();
+		logExport.reset();
+		const progress: { phase: string; thinking?: string; written?: number }[] = [];
+		const fetchImpl = (async () =>
+			new Response(
+				[
+					`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: "Count the rows." } }] })}\n\n`,
+					`data: ${JSON.stringify({
+						id: "resp-1",
+						model: "grok-4.7",
+						choices: [{ finish_reason: "stop", delta: { content: '{"files":[]}' } }],
+						usage: { prompt_tokens: 11, completion_tokens: 7, completion_tokens_details: { reasoning_tokens: 3 } },
+					})}\n\n`,
+					"data: [DONE]\n\n",
+				].join(""),
+				{ status: 200, headers: { "content-type": "text/event-stream" } },
+			)) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key-SENTINEL", fetch: fetchImpl });
+		await expect(complete({ system: "rules-SENTINEL", user: "stored-page-SENTINEL" }, (update) => progress.push(update))).resolves.toBe(
+			'{"files":[]}',
+		);
+		expect(progress).toEqual([
+			{ phase: "connected" },
+			{ phase: "thinking", thinking: "Count the rows." },
+			{ phase: "writing", written: '{"files":[]}'.length },
+		]);
+		const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
+		expect(span?.attributes).toMatchObject({
+			"gen_ai.request.stream": true,
+			"scaffold.stream.phase": "writing",
+			"scaffold.stream.chunks": 2,
+			"scaffold.stream.reasoning_characters": "Count the rows.".length,
+			"scaffold.stream.content_characters": '{"files":[]}'.length,
+			"gen_ai.usage.reasoning_tokens": 3,
+		});
+		expect(span?.events.some((event) => event.name === "scaffold.stream.first_chunk")).toBe(true);
+		const dumped = JSON.stringify({
+			attributes: span?.attributes,
+			events: span?.events,
+			logs: logExport.getFinishedLogRecords().map((record) => ({ body: record.body, attributes: record.attributes })),
+		});
+		expect(dumped).not.toContain("Count the rows.");
+		expect(dumped).not.toContain("secret-key-SENTINEL");
+		expect(dumped).not.toContain("rules-SENTINEL");
+		expect(dumped).not.toContain("stored-page-SENTINEL");
+		expect(dumped).toContain("chat grok-4.7 writing 2 chunks");
+	});
+
+	test("logs that the model has not sent headers yet", async () => {
+		logExport.reset();
+		vi.useFakeTimers();
+		let release: (response: Response) => void = () => {};
+		const fetchImpl = (() =>
+			new Promise<Response>((resolve) => {
+				release = resolve;
+			})) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl, logIntervalMs: 15_000 });
+		const pending = complete({ system: "rules", user: "stored page" });
+		try {
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(logExport.getFinishedLogRecords().map((record) => record.body)).toContain("chat grok-4.7 headers 0 chunks");
+			release(
+				new Response(JSON.stringify({ choices: [{ message: { content: "{\"files\":[]}" } }] }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+			await vi.advanceTimersByTimeAsync(0);
+			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("says when the connection closed before any headers", async () => {
+		spans.reset();
+		const cause = new Error("Headers Timeout Error");
+		cause.name = "HeadersTimeoutError";
+		(cause as { code?: string }).code = "UND_ERR_HEADERS_TIMEOUT";
+		const error = new TypeError("fetch failed");
+		(error as { cause?: unknown }).cause = cause;
+		const fetchImpl = (async () => {
+			throw error;
+		}) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key-SENTINEL", fetch: fetchImpl });
+		await expect(complete({ system: "rules-SENTINEL", user: "stored-page-SENTINEL" })).rejects.toThrow(
+			"The model sent no response before the connection gave up.",
+		);
+		const span = spans.getFinishedSpans().find((item) => item.name === "workshop chat grok-4.7");
+		expect(span?.attributes["error.type"]).toBe("HeadersTimeout");
+		const dumped = JSON.stringify({ attributes: span?.attributes, status: span?.status, events: span?.events });
+		expect(dumped).not.toContain("secret-key-SENTINEL");
+		expect(dumped).not.toContain("rules-SENTINEL");
+		expect(dumped).not.toContain("fetch failed");
+	});
+
+	test("says when the model stops sending updates", async () => {
+		const cause = new Error("Body Timeout Error");
+		cause.name = "BodyTimeoutError";
+		(cause as { code?: string }).code = "UND_ERR_BODY_TIMEOUT";
+		const error = new TypeError("fetch failed");
+		(error as { cause?: unknown }).cause = cause;
+		const fetchImpl = (async () => {
+			throw error;
+		}) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl });
+		await expect(complete({ system: "rules", user: "stored page" })).rejects.toThrow("The model stopped sending updates.");
 	});
 
 	test("says when the model took too long", async () => {
