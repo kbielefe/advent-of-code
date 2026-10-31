@@ -14,8 +14,8 @@ export type ProposalPath = (typeof PROPOSAL_PATHS)[number];
 export type ScaffoldProposal = {
   files: { path: ProposalPath; source: string }[];
   fixtures: { part: Part; name: string; input: string; expected: string }[];
-  /** Base64 PNG, without a data-URL prefix. */
-  picture: string;
+  /** Base64 PNG, without a data-URL prefix. Null when this proposal has no picture. */
+  picture: string | null;
 };
 
 export type DiffLine = { kind: "same" | "add" | "del"; text: string };
@@ -60,28 +60,30 @@ export function proposalFromModel(text: string): ScaffoldProposal {
 export function proposalFromClient(value: unknown): ScaffoldProposal {
   if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
   const record = value as Record<string, unknown>;
-  if (!Array.isArray(record.files)) throw new Error("The scaffold has no files.");
-  const files = record.files.map(asFile);
+  if (record.files !== undefined && !Array.isArray(record.files)) throw new Error("The scaffold has no files.");
+  const files = (Array.isArray(record.files) ? record.files : []).map(asFile);
   const seen = new Set<string>();
   for (const file of files) {
     if (seen.has(file.path)) throw new Error(`${file.path} is listed twice.`);
     seen.add(file.path);
   }
-  for (const path of ["Parse.hs", "Draw.js"] as const) {
-    if (!seen.has(path)) throw new Error(`The scaffold has no ${path}.`);
-  }
-  if (!Array.isArray(record.fixtures)) throw new Error("The scaffold has no fixtures.");
-  const fixtures = record.fixtures.map(asFixture);
+  if (record.fixtures !== undefined && !Array.isArray(record.fixtures)) throw new Error("The scaffold has no fixtures.");
+  const fixtures = (Array.isArray(record.fixtures) ? record.fixtures : []).map(asFixture);
   const names = new Set<string>();
   for (const fixture of fixtures) {
     const key = `${fixture.part}\n${fixture.name}`;
     if (names.has(key)) throw new Error(`Fixture ${fixture.name} is listed twice.`);
     names.add(key);
   }
-  if (typeof record.picture !== "string" || record.picture.trim() === "") {
-    throw new Error("The scaffold has no picture.");
+  let picture: string | null = null;
+  if (record.picture !== undefined && record.picture !== null && record.picture !== "") {
+    if (typeof record.picture !== "string") throw new Error("The picture must be a PNG.");
+    picture = pngBytes(record.picture).toString("base64");
   }
-  return { files, fixtures, picture: pngBytes(record.picture).toString("base64") };
+  if (files.length === 0 && fixtures.length === 0 && picture === null) {
+    throw new Error("The scaffold has nothing to write.");
+  }
+  return { files, fixtures, picture };
 }
 
 export function diffScaffold(store: Store, scope: string, proposal: ScaffoldProposal): ScaffoldDiff {
@@ -144,12 +146,16 @@ export function acceptScaffold(
       for (const fixture of proposal.fixtures) {
         store.putScaffoldFixture({ scope, ...fixture });
       }
-      store.putPicture(scope, pngBytes(proposal.picture));
-      const parseFile = proposal.files.find((file) => file.path === "Parse.hs");
-      if (!parseFile) throw new Error("The scaffold has no Parse.hs.");
-      const storedSolve = store.scaffoldFile(scope, "Solve.hs")?.source ?? null;
-      const proposedSolve = proposal.files.find((file) => file.path === "Solve.hs")?.source ?? null;
-      store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseFile.source, storedSolve ?? proposedSolve));
+      if (proposal.picture !== null) store.putPicture(scope, pngBytes(proposal.picture));
+      const proposedParse = proposal.files.find((file) => file.path === "Parse.hs");
+      const proposedSolve = proposal.files.find((file) => file.path === "Solve.hs");
+      const parseSource = proposedParse?.source ?? store.scaffoldFile(scope, "Parse.hs")?.source ?? null;
+      const shouldExport = proposedParse !== undefined || (proposedSolve !== undefined && parseSource !== null);
+      if (shouldExport) {
+        if (parseSource === null) throw new Error("The scaffold has no Parse.hs.");
+        const storedSolve = store.scaffoldFile(scope, "Solve.hs")?.source ?? proposedSolve?.source ?? null;
+        store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseSource, storedSolve));
+      }
     });
   } catch (error) {
     if (error instanceof Refusal) return { ok: false, message: error.message };

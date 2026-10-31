@@ -139,6 +139,81 @@ describe("scaffold accept", () => {
 		});
 	});
 
+	test("accepts the user stubs before the drawing, the tests, and the picture", () => {
+		withStore((store) => {
+			const stubs = proposalFromModel(
+				JSON.stringify({
+					files: [
+						{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+						{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+					],
+				}),
+			);
+			expect(stubs.picture).toBeNull();
+			expect(stubs.fixtures).toEqual([]);
+			expect(acceptScaffold(store, 2025, 3, stubs)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "parse"');
+			expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+			expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+			expect(store.picture("2025/3")).toBeNull();
+
+			const tests = proposalFromModel(
+				JSON.stringify({ fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }] }),
+			);
+			expect(acceptScaffold(store, 2025, 3, tests)).toEqual({ ok: true });
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
+			expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+			expect(store.picture("2025/3")).toBeNull();
+
+			const drawing = proposalFromModel(
+				JSON.stringify({ files: [{ path: "Draw.js", source: "export function mount() {}\n" }] }),
+			);
+			expect(acceptScaffold(store, 2025, 3, drawing)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Draw.js")?.source).toContain("mount");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+
+			const scene = proposalFromModel(JSON.stringify({ picture: PNG }));
+			expect(acceptScaffold(store, 2025, 3, scene)).toEqual({ ok: true });
+			expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "answer"');
+		});
+	});
+
+	test("an edited drawing refuses that write and leaves the stubs", () => {
+		withStore((store) => {
+			expect(
+				acceptScaffold(store, 2025, 3, {
+					files: [
+						{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+						{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+						{ path: "Draw.js", source: "export function mount() {}\n" },
+					],
+					fixtures: [],
+					picture: null,
+				}),
+			).toEqual({ ok: true });
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Draw.js",
+				role: "generated",
+				source: "export function mount() { /* human */ }\n",
+			});
+			const before = store.scaffoldFile("2025/3", "Export.hs")?.source;
+			const next = proposalFromModel(
+				JSON.stringify({ files: [{ path: "Draw.js", source: "export function mount() { /* model */ }\n" }] }),
+			);
+			expect(acceptScaffold(store, 2025, 3, next)).toEqual({
+				ok: false,
+				message: "Draw.js has been edited, so this scaffold was not written.",
+			});
+			expect(store.scaffoldFile("2025/3", "Draw.js")?.source).toContain("human");
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(before);
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+		});
+	});
+
 	test("rejects a model file the app writes itself", () => {
 		expect(() =>
 			proposalFromModel(
