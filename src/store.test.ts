@@ -146,7 +146,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(4);
+        expect(version.user_version).toBe(5);
       } finally {
         db.close();
       }
@@ -193,6 +193,77 @@ describe("local store", () => {
       read(file, (store) => {
         expect(store.page(2025, 1, 1)?.text).toBe("page");
         expect(store.sessionId()).toBe("ff");
+      });
+    });
+  });
+
+  test("keeps scaffold files and fixtures, and refuses a model write over the human's file", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        store.putScaffoldFile({
+          scope: "2025/3",
+          path: "Solve.hs",
+          role: "human",
+          source: "module Solve where\n",
+        });
+        store.putScaffoldFile({
+          scope: "2025/3",
+          path: "Parse.hs",
+          role: "generated",
+          source: "module Parse where\n",
+        });
+        store.putScaffoldFixture({
+          scope: "2025/3",
+          part: 1,
+          name: "empty",
+          input: "",
+          expected: "0",
+        });
+        expect(() => store.putScaffoldFile({ scope: "2025/3", path: "Solve.hs", role: "generated", source: "x" })).toThrow(
+          /human's file/,
+        );
+        expect(() => store.putGeneratedScaffoldFile("2025/3", "Solve.hs", "module Solve where\nnope\n")).toThrow(
+          /left as it is/,
+        );
+        expect(() => store.putScaffoldFile({ scope: "nope", path: "Parse.hs", role: "generated", source: "x" })).toThrow(
+          /scope/,
+        );
+        expect(() => store.putGeneratedScaffoldFile("2025/3", "../Parse.hs", "module Parse where\n")).toThrow(
+          /Scaffold files are/,
+        );
+      });
+      read(file, (store) => {
+        expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe("module Solve where\n");
+        expect(store.scaffoldFiles("2025/3").map((file) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
+        expect(store.scaffoldFixtures("2025/3")).toEqual([
+          { scope: "2025/3", part: 1, name: "empty", input: "", expected: "0" },
+        ]);
+      });
+    });
+  });
+
+  test("upgrades a version 4 database without dropping the parser", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 4;
+        CREATE TABLE parsers (
+          year INTEGER NOT NULL,
+          day INTEGER NOT NULL,
+          source TEXT NOT NULL,
+          PRIMARY KEY (year, day)
+        ) STRICT;
+      `);
+      created.prepare("INSERT INTO parsers (year, day, source) VALUES (2025, 3, 'module Parse where\n')").run();
+      created.close();
+      write(file, (store) => {
+        expect(store.parser(2025, 3)).toBe("module Parse where\n");
+        expect(store.scaffoldFiles("sample")).toEqual([]);
+        store.putScaffoldFile({ scope: "sample", path: "Draw.js", role: "generated", source: "export {}\n" });
+      });
+      read(file, (store) => {
+        expect(store.parser(2025, 3)).toBe("module Parse where\n");
+        expect(store.scaffoldFile("sample", "Draw.js")?.role).toBe("generated");
       });
     });
   });

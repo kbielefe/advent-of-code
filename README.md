@@ -28,3 +28,9 @@ haskell/compile haskell/answer/Answer.hs
 ```
 
 `haskell/compile FILE.hs` writes `FILE.wasm` next to the source. A file with `foreign export ccall` is linked as a WASI reactor. `Answer.answer` is one such function. Open http://127.0.0.1:4173/haskell after `npm start`. The page loads that wasm file with a WASI shim and shows the function's result.
+
+## Scaffold
+
+A day's Haskell and its drawing live in `advent.db`. The files are generated `Parse.hs`, `Draw.js`, and `Export.hs`, and the human's `Solve.hs`. Fixtures are rows in that database. This layout is not committed.
+
+A compile writes those files to a temporary directory and `haskell/compile` mounts that directory. The directory is removed when the compile finishes. The instructions for the model are `src/scaffold-prompt.md`. The sample day is not a puzzle. Its scope is `sample`, and it compiles with the same Podman image.

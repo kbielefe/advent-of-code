@@ -41,7 +41,33 @@ export type Guess = {
   recordedAt: string;
 };
 
-const SCHEMA_VERSION = 4;
+/** Generated files can be replaced. Solve.hs is the human's file and cannot. */
+export type ScaffoldRole = "generated" | "human";
+
+export type ScaffoldFile = {
+  /** "sample", or a calendar day written as "2025/3". */
+  scope: string;
+  path: ScaffoldPath;
+  role: ScaffoldRole;
+  source: string;
+};
+
+export type ScaffoldFixture = {
+  scope: string;
+  part: Part;
+  name: string;
+  input: string;
+  expected: string;
+};
+
+/** The model's layout. Anything else is not a scaffold file. */
+export const scaffoldPaths = ["Parse.hs", "Solve.hs", "Draw.js", "Export.hs"] as const;
+export type ScaffoldPath = (typeof scaffoldPaths)[number];
+
+const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
+const HUMAN_PATH: ScaffoldPath = "Solve.hs";
+
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -90,7 +116,33 @@ CREATE TABLE IF NOT EXISTS parsers (
   PRIMARY KEY (year, day)
 ) STRICT;
 
+-- The model's files. A compile copies them into a temporary directory and mounts that.
+-- Parse.hs, Draw.js, and Export.hs are generated. Solve.hs is the human's.
+CREATE TABLE IF NOT EXISTS scaffold_files (
+  scope TEXT NOT NULL,
+  path TEXT NOT NULL,
+  role TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (length(source) > 0),
+  PRIMARY KEY (scope, path),
+  CHECK (path IN ('Parse.hs', 'Solve.hs', 'Draw.js', 'Export.hs')),
+  CHECK (
+    (path = 'Solve.hs' AND role = 'human') OR
+    (path IN ('Parse.hs', 'Draw.js', 'Export.hs') AND role = 'generated')
+  )
+) STRICT;
+
+-- Fixtures for a scaffold scope, including the sample day. Not source files.
+CREATE TABLE IF NOT EXISTS scaffold_fixtures (
+  scope TEXT NOT NULL,
+  part INTEGER NOT NULL CHECK (part IN (1, 2)),
+  name TEXT NOT NULL,
+  input TEXT NOT NULL,
+  expected TEXT NOT NULL,
+  PRIMARY KEY (scope, part, name)
+) STRICT;
+
 -- One stub per part. A row means that part is scaffolded.
+-- The day bench reads this. It is not the model's file layout.
 CREATE TABLE IF NOT EXISTS stubs (
   year INTEGER NOT NULL,
   day INTEGER NOT NULL,
@@ -164,6 +216,21 @@ type GuessRow = {
   answer: string;
   verdict: string;
   recorded_at: string;
+};
+
+type ScaffoldFileRow = {
+  scope: string;
+  path: string;
+  role: string;
+  source: string;
+};
+
+type ScaffoldFixtureRow = {
+  scope: string;
+  part: number;
+  name: string;
+  input: string;
+  expected: string;
 };
 
 export class Store {
@@ -306,6 +373,83 @@ export class Store {
     return row?.source ?? null;
   }
 
+  putScaffoldFile(file: ScaffoldFile): void {
+    const path = assertScaffoldFile(file.scope, file.path, file.role, file.source);
+    this.db
+      .prepare(
+        `INSERT INTO scaffold_files (scope, path, role, source)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT (scope, path) DO UPDATE SET
+           role = excluded.role,
+           source = excluded.source`,
+      )
+      .run(file.scope, path, file.role, file.source);
+  }
+
+  /**
+   * A model write. Generated files can be replaced.
+   * The human's file is left as it is.
+   */
+  putGeneratedScaffoldFile(scope: string, path: string, source: string): void {
+    const stored = this.scaffoldFile(scope, path);
+    if (stored?.role === "human") {
+      throw new Error(`${stored.path} is the human's file and is left as it is.`);
+    }
+    const storedPath = assertScaffoldPath(path);
+    const role = roleFor(storedPath);
+    if (role !== "generated") {
+      throw new Error(`${storedPath} is the human's file and is left as it is.`);
+    }
+    this.putScaffoldFile({ scope, path: storedPath, role, source });
+  }
+
+  scaffoldFile(scope: string, path: string): ScaffoldFile | null {
+    assertScope(scope);
+    const stored = assertScaffoldPath(path);
+    const row = this.db
+      .prepare("SELECT scope, path, role, source FROM scaffold_files WHERE scope = ? AND path = ?")
+      .get(scope, stored) as ScaffoldFileRow | undefined;
+    return row ? toScaffoldFile(row) : null;
+  }
+
+  /** Draw.js, Export.hs, Parse.hs, then Solve.hs. */
+  scaffoldFiles(scope: string): ScaffoldFile[] {
+    assertScope(scope);
+    const rows = this.db
+      .prepare(
+        `SELECT scope, path, role, source FROM scaffold_files
+         WHERE scope = ? ORDER BY path`,
+      )
+      .all(scope) as ScaffoldFileRow[];
+    return rows.map(toScaffoldFile);
+  }
+
+  putScaffoldFixture(fixture: ScaffoldFixture): void {
+    assertScope(fixture.scope);
+    assertPart(fixture.part);
+    if (fixture.name.length === 0) throw new Error("a fixture needs a name");
+    this.db
+      .prepare(
+        `INSERT INTO scaffold_fixtures (scope, part, name, input, expected)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (scope, part, name) DO UPDATE SET
+           input = excluded.input,
+           expected = excluded.expected`,
+      )
+      .run(fixture.scope, fixture.part, fixture.name, fixture.input, fixture.expected);
+  }
+
+  scaffoldFixtures(scope: string): ScaffoldFixture[] {
+    assertScope(scope);
+    const rows = this.db
+      .prepare(
+        `SELECT scope, part, name, input, expected FROM scaffold_fixtures
+         WHERE scope = ? ORDER BY part, name`,
+      )
+      .all(scope) as ScaffoldFixtureRow[];
+    return rows.map(toScaffoldFixture);
+  }
+
   /** Part 1, then part 2. */
   stubs(year: number, day: number): { part: Part; source: string }[] {
     assertDay(year, day);
@@ -435,6 +579,40 @@ function assertPart(part: number): asserts part is Part {
   if (part !== 1 && part !== 2) throw new Error(`part must be 1 or 2, got ${part}`);
 }
 
+function assertScope(scope: string): void {
+  if (scope === "sample") return;
+  const match = /^(\d{4})\/([1-9]\d*)$/.exec(scope);
+  if (!match) throw new Error(`scaffold scope must be sample or a year/day, got ${scope}`);
+  const year = Number(match[1]);
+  const day = Number(match[2]);
+  if (year < 2015) throw new Error(`year must be an integer from 2015, got ${year}`);
+  if (!Number.isInteger(day) || day < 1) throw new Error(`day must be a positive integer, got ${day}`);
+}
+
+function assertScaffoldPath(path: string): ScaffoldPath {
+  if (path === HUMAN_PATH || GENERATED_PATHS.has(path as ScaffoldPath)) return path as ScaffoldPath;
+  throw new Error("Scaffold files are Parse.hs, Solve.hs, Draw.js, and Export.hs.");
+}
+
+function roleFor(path: ScaffoldPath): ScaffoldRole {
+  return path === HUMAN_PATH ? "human" : "generated";
+}
+
+function assertScaffoldFile(scope: string, path: string, role: ScaffoldRole, source: string): ScaffoldPath {
+  assertScope(scope);
+  const stored = assertScaffoldPath(path);
+  if (role !== "generated" && role !== "human") throw new Error(`unknown scaffold role ${role}`);
+  if (role !== roleFor(stored)) {
+    throw new Error(
+      stored === HUMAN_PATH
+        ? `${stored} is the human's file.`
+        : `${stored} is a generated file.`,
+    );
+  }
+  if (source.length === 0) throw new Error("A scaffold file needs source.");
+  return stored;
+}
+
 function toPage(row: PageRow): Page {
   assertPart(row.part);
   return {
@@ -464,6 +642,26 @@ function toFixture(row: FixtureRow): Fixture {
   return {
     year: row.year,
     day: row.day,
+    part: row.part,
+    name: row.name,
+    input: row.input,
+    expected: row.expected,
+  };
+}
+
+function toScaffoldFile(row: ScaffoldFileRow): ScaffoldFile {
+  const path = assertScaffoldPath(row.path);
+  if (row.role !== "generated" && row.role !== "human") {
+    throw new Error(`stored scaffold role ${row.role} is unknown`);
+  }
+  if (row.role !== roleFor(path)) throw new Error(`stored role for ${path} is ${row.role}`);
+  return { scope: row.scope, path, role: row.role, source: row.source };
+}
+
+function toScaffoldFixture(row: ScaffoldFixtureRow): ScaffoldFixture {
+  assertPart(row.part);
+  return {
+    scope: row.scope,
     part: row.part,
     name: row.name,
     input: row.input,

@@ -2,7 +2,7 @@ node_modules
 package-lock.json
 dist
 
-# Local database: puzzle text, inputs, examples, fixtures, pictures, guesses, session id.
+# Local database: puzzle text, inputs, examples, fixtures, scaffold files, pictures, guesses, session id.
 advent.db
 advent.db-*
 
