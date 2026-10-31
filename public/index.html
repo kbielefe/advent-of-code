@@ -24,19 +24,18 @@
 					<span class="brand-tag">Local puzzle workshop</span>
 				</span>
 			</a>
-			<div class="header-actions">
-				<button id="prev" class="day-jump" type="button" aria-label="Previous day">
-					<i class="bi bi-chevron-left" aria-hidden="true"></i>
-				</button>
-				<button id="next" class="day-jump" type="button" aria-label="Next day">
-					<i class="bi bi-chevron-right" aria-hidden="true"></i>
-				</button>
-				<button id="run" class="run-button" type="button" hidden>Run</button>
-			</div>
 		</header>
 		<main>
 			<section class="hero">
-				<h1 id="title">December</h1>
+				<div class="day-heading">
+					<button id="prev" class="day-jump" type="button" aria-label="Previous day">
+						<i class="bi bi-chevron-left" aria-hidden="true"></i>
+					</button>
+					<h1 id="title">December</h1>
+					<button id="next" class="day-jump" type="button" aria-label="Next day">
+						<i class="bi bi-chevron-right" aria-hidden="true"></i>
+					</button>
+				</div>
 				<p class="year-note" id="year-label"></p>
 				<p class="year-note" id="note"></p>
 			</section>
@@ -105,6 +104,9 @@
 				</div>
 			</form>
 		</dialog>
+		<div id="run-hold" hidden>
+			<button id="run" class="action" type="button" hidden>Compile and run</button>
+		</div>
 		<script type="importmap">
 			{
 				"imports": {

@@ -259,6 +259,53 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("a Solve.hs run compiles the source on screen", async () => {
+		const seen: Array<{ binding?: string; stub: string }> = [];
+		const compile: BenchCompile = async (input) => {
+			seen.push({ binding: input.binding, stub: input.stub });
+			return { ok: true, wasm: Buffer.from("wasm") };
+		};
+		const http = recorder();
+		await withServer(
+			UNLOCK,
+			http.get,
+			async ({ base, store }) => {
+				store.putScaffoldFile({
+					scope: "2025/3",
+					path: "Parse.hs",
+					role: "generated",
+					source: "module Parse where\nparse = id\n",
+				});
+				store.putScaffoldFile({
+					scope: "2025/3",
+					path: "Solve.hs",
+					role: "human",
+					source: "module Solve where\nanswer _ = 0\n",
+				});
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source: "   " })).toEqual({
+					status: 200,
+					body: { ok: false, reason: "compile", output: "Solve.hs is empty." },
+				});
+				expect(seen).toEqual([]);
+				const source = "module Solve where\nanswer _ = 1\npart2 _ = 2\n";
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source })).toEqual({
+					status: 200,
+					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
+				});
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 2, source })).toEqual({
+					status: 200,
+					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
+				});
+				expect(seen).toEqual([
+					{ binding: "answer", stub: source },
+					{ binding: "part2", stub: source },
+				]);
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(source);
+			},
+			{ compile },
+		);
+	});
+
 	test("a compiler error is text and an unscaffolded day does not compile", async () => {
 		let calls = 0;
 		const compile: BenchCompile = async () => {

@@ -36,7 +36,18 @@ describe("day bench compile", () => {
 		expect(failed).toEqual({ ok: false, output: "parse error on input" });
 		expect(driver).toContain("BenchParser.parse");
 		expect(driver).toContain("BenchStub.answer");
+		expect(driver).not.toContain("BenchStub.part2");
 		expect(driver).toContain("instance Render [Char]");
+	});
+
+	test("part 2 compiles a driver that calls part2", () => {
+		let driver = "";
+		compileBench("module Parse where\nparse = id\n", "module Solve where\npart2 _ = 1\n", (file) => {
+			driver = readFileSync(file, "utf8");
+			return { status: 1, stdout: "", stderr: "stop" };
+		}, "part2");
+		expect(driver).toContain("BenchStub.part2");
+		expect(driver).not.toContain("BenchStub.answer");
 	});
 
 	test("does not call the compiler without a parser or a stub", () => {

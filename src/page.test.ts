@@ -12,6 +12,7 @@ import {
 	paintStageThinking,
 	paintThinking,
 	paintWait,
+	drawingFailureCopy,
 	drawingModuleSource,
 	drawingSource,
 	exampleSample,
@@ -169,15 +170,19 @@ describe("workshop page", () => {
 		expect(find(page, "picture-redo")?.disabled).toBe(true);
 	});
 
-	test("an unlocked day without a picture says so", () => {
+	test("an unlocked day without a picture offers to make one", () => {
 		const page = fakeDocument();
 		render(page, unlocked);
-		expect(find(page, "scenario-empty")?.textContent).toBe("This day has no scenario picture yet.");
+		expect(find(page, "scenario-placeholder")).toBeUndefined();
 		expect(find(page, "scenario-picture")).toBeUndefined();
 		expect(find(page, "picture-redo")).toBeUndefined();
-		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { offerPictureRedo: true });
-		expect(find(page, "scenario-empty")?.textContent).toBe("This day has no scenario picture yet.");
-		expect(find(page, "picture-redo")?.textContent).toBe("Redo");
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false });
+		expect(find(page, "scenario-placeholder")?.alt).toBe("Elves preparing a puzzle");
+		expect(find(page, "scenario-placeholder")?.src).toBe("/scenario-placeholder.jpg");
+		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { picturing: true });
+		expect(find(page, "picture-redo")?.textContent).toBe("Making the picture");
+		expect(find(page, "picture-redo")?.disabled).toBe(true);
 	});
 
 	test("a locked day does not show the scenario picture", () => {
@@ -407,7 +412,9 @@ describe("workshop page", () => {
 		expect(find(page, "stub")?.tag).toBe("textarea");
 		expect(find(page, "stub")?.value).toContain("answer _ = 0");
 		expect(find(page, "parser")?.innerHTML).toContain("Parse");
-		expect(page.getElementById("run")?.hidden).toBe(true);
+		expect(page.getElementById("run")?.hidden).toBe(false);
+		expect(page.getElementById("run")?.disabled).toBe(true);
+		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Solve.hs")).toBe(true);
 
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
@@ -418,6 +425,7 @@ describe("workshop page", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
 		expect(page.getElementById("run")?.hidden).toBe(false);
+		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
 		expect(find(page, "no-scaffold")).toBeUndefined();
 		expect(find(page, "parser")?.tag).toBe("pre");
 		expect(find(page, "parser")?.innerHTML).toContain("Input");
@@ -429,8 +437,52 @@ describe("workshop page", () => {
 		expect(find(page, "tab-2")?.disabled).toBe(true);
 		expect(find(page, "tab-1")?.disabled).toBe(false);
 		expect(fixtures(page)).toEqual(["small", "edge"]);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(true);
 		expect(find(page, "copy-answer")).toBeUndefined();
+	});
+
+	test("a scaffolded day keeps the selected puzzle, the input, and a quiet scaffold", () => {
+		const page = fakeDocument();
+		const day = {
+			...unlocked,
+			part1: "raw",
+			part1Html: `<article class="day-desc"><p>Count the widgets.</p></article>`,
+			part2: "raw2",
+			part2Html: `<article class="day-desc"><p>Part two.</p></article>`,
+			input: "1\n2\n3\n",
+			canDownloadPart1: false,
+			scaffold: {
+				...scaffold,
+				solve: "module Solve where\nanswer _ = 0\npart2 _ = 1\n",
+				parts: [
+					{ part: 1 as const, stub: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
+					{ part: 2 as const, stub: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
+				],
+			},
+		};
+		render(page, day);
+		const view = walk(page.getElementById("panel")).find((node) => node.className === "part-html");
+		expect(view?.innerHTML).toContain("Count the widgets.");
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "1\n2\n3\n")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(true);
+		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
+		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold again");
+		expect(find(page, "scaffold-day")?.className).toBe("quiet-action");
+		render(page, day, { part: 2 });
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
+	});
+
+	test("a drawing that mentions root says what failed", () => {
+		expect(drawingFailureCopy("root is not defined")).toEqual({
+			title: "The visualization did not start.",
+			detail: "The drawing uses root before mount gives it a place to draw.",
+		});
+		expect(drawingFailureCopy("Draw.js does not export mount.")).toEqual({
+			title: "The visualization did not start.",
+			detail: "Draw.js does not export mount.",
+		});
 	});
 
 	test("a run locks the bench, a compile error takes the fixture pane, and a pass shows Copy", () => {

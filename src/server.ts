@@ -46,6 +46,7 @@ const STATIC: Record<string, string> = {
   "/grid.html": "grid.html",
   "/grid.js": "grid.js",
   "/grid-demo.js": "grid-demo.js",
+  "/scenario-placeholder.jpg": "scenario-placeholder.jpg",
 };
 
 const TYPES: Record<string, string> = {
@@ -54,6 +55,7 @@ const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".wasm": "application/wasm",
   ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
 };
 
 export type DayState = {
@@ -88,7 +90,11 @@ export type ScaffoldView = {
   drawing: string | null;
 };
 
-export type BenchCompile = (input: { parser: string; stub: string }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
+export type BenchCompile = (input: {
+  parser: string;
+  stub: string;
+  binding?: "answer" | "part2";
+}) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
 
 export type AppOptions = {
   store: Store;
@@ -108,7 +114,10 @@ export function createApp(options: AppOptions): Server {
   const publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
   const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
-  const compile = options.compile ?? (async (input: { parser: string; stub: string }) => compileBench(input.parser, input.stub));
+  const compile =
+    options.compile ??
+    (async (input: { parser: string; stub: string; binding?: "answer" | "part2" }) =>
+      compileBench(input.parser, input.stub, undefined, input.binding ?? "answer"));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   let compiling = false;
   const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
@@ -178,21 +187,40 @@ async function handle(
       const body = await readJson(req, MAX_SOURCE);
       const when = bodyDay(body);
       const part = field(body, "part");
-      const source = field(body, "stub");
       if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
-      if (typeof source !== "string") throw new Error("The stub must be text.");
-      if (store.stub(when.year, when.day, part) === null) {
-        sendJson(res, 400, { ok: false, message: "This day has no scaffold." });
-        return;
+      const scope = scaffoldScope(when.year, when.day);
+      const solveFile = store.scaffoldFile(scope, "Solve.hs");
+      let parser: string;
+      let source: string;
+      let binding: "answer" | "part2" = "answer";
+      if (solveFile) {
+        const posted = field(body, "source");
+        if (typeof posted !== "string") throw new Error("Solve.hs must be text.");
+        const saved = saveSolve(store, when.year, when.day, posted);
+        if (!saved.ok) {
+          sendJson(res, 200, { ok: false, reason: "compile", output: saved.message });
+          return;
+        }
+        parser = store.scaffoldFile(scope, "Parse.hs")?.source ?? "";
+        source = posted;
+        binding = part === 2 ? "part2" : "answer";
+      } else {
+        const posted = field(body, "stub");
+        if (typeof posted !== "string") throw new Error("The stub must be text.");
+        if (store.stub(when.year, when.day, part) === null) {
+          sendJson(res, 400, { ok: false, message: "This day has no scaffold." });
+          return;
+        }
+        store.putStub(when.year, when.day, part, posted);
+        parser = store.parser(when.year, when.day) ?? "";
+        source = posted;
       }
-      store.putStub(when.year, when.day, part, source);
-      const parser = store.parser(when.year, when.day) ?? "";
-      const prepared = prepareBench(parser, source);
+      const prepared = prepareBench(parser, source, binding);
       if (!prepared.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: prepared.output });
         return;
       }
-      const compiled = await compile({ parser, stub: source });
+      const compiled = await compile({ parser, stub: source, binding });
       if (!compiled.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: compiled.output });
         return;

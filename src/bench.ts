@@ -13,10 +13,12 @@ export type PreparedBench =
 
 export type CompileOutcome = { ok: true; wasm: Buffer } | { ok: false; output: string };
 
+export type BenchBinding = "answer" | "part2";
+
 type CommandResult = { status: number | null; stdout: string; stderr: string };
 
 /** Turn the stored parser and one stub into files haskell/compile can mount together. */
-export function prepareBench(parser: string, stub: string): PreparedBench {
+export function prepareBench(parser: string, stub: string, binding: BenchBinding = "answer"): PreparedBench {
   if (parser.trim() === "") return { ok: false, output: "This day has no parser." };
   if (stub.trim() === "") return { ok: false, output: "The stub is empty." };
 
@@ -37,7 +39,7 @@ export function prepareBench(parser: string, stub: string): PreparedBench {
     files: [
       { path: modulePath(parserModule.name), source: parserModule.source },
       { path: modulePath(stubModule.name), source: stubModule.source },
-      { path: "Main.hs", source: driverSource(parserModule.name, stubModule.name) },
+      { path: "Main.hs", source: driverSource(parserModule.name, stubModule.name, binding) },
     ],
   };
 }
@@ -49,9 +51,11 @@ export function prepareBench(parser: string, stub: string): PreparedBench {
 export function compileBench(
   parser: string,
   stub: string,
-  compile: (file: string) => CommandResult = podmanCompile,
+  compile?: (file: string) => CommandResult,
+  binding: BenchBinding = "answer",
 ): CompileOutcome {
-  const prepared = prepareBench(parser, stub);
+  const run = compile ?? podmanCompile;
+  const prepared = prepareBench(parser, stub, binding);
   if (!prepared.ok) return prepared;
 
   const dir = mkdtempSync(join(tmpdir(), "aoc-bench-"));
@@ -62,7 +66,7 @@ export function compileBench(
       writeFileSync(path, file.source);
     }
     const entry = join(dir, prepared.entry);
-    const result = compile(entry);
+    const result = run(entry);
     const output = clip(`${result.stderr}${result.stderr && result.stdout ? "\n" : ""}${result.stdout}`.trim());
     if (result.status !== 0) return { ok: false, output: output || "The compile failed." };
     try {
@@ -77,7 +81,7 @@ export function compileBench(
   }
 }
 
-export function driverSource(parserModule: string, stubModule: string): string {
+export function driverSource(parserModule: string, stubModule: string, binding: BenchBinding = "answer"): string {
   return `{-# LANGUAGE FlexibleInstances #-}
 module Main where
 
@@ -103,7 +107,7 @@ instance Render [Char] where
 main :: IO ()
 main = do
   source <- getContents
-  putStr (render (BenchStub.answer (BenchParser.parse source)))
+  putStr (render (BenchStub.${binding} (BenchParser.parse source)))
 `;
 }
 
