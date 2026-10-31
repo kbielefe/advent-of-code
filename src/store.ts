@@ -50,6 +50,14 @@ export type ScaffoldFile = {
   path: ScaffoldPath;
   role: ScaffoldRole;
   source: string;
+  /** Set when a generated file was changed apart from a model write. */
+  edited?: boolean;
+};
+
+export type Picture = {
+  scope: string;
+  mediaType: "image/png";
+  bytes: Buffer;
 };
 
 export type ScaffoldFixture = {
@@ -67,7 +75,7 @@ export type ScaffoldPath = (typeof scaffoldPaths)[number];
 const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
 const HUMAN_PATH: ScaffoldPath = "Solve.hs";
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -123,12 +131,20 @@ CREATE TABLE IF NOT EXISTS scaffold_files (
   path TEXT NOT NULL,
   role TEXT NOT NULL,
   source TEXT NOT NULL CHECK (length(source) > 0),
+  edited INTEGER NOT NULL DEFAULT 0 CHECK (edited IN (0, 1)),
   PRIMARY KEY (scope, path),
   CHECK (path IN ('Parse.hs', 'Solve.hs', 'Draw.js', 'Export.hs')),
   CHECK (
     (path = 'Solve.hs' AND role = 'human') OR
     (path IN ('Parse.hs', 'Draw.js', 'Export.hs') AND role = 'generated')
   )
+) STRICT;
+
+-- The scenario picture for a scaffold. It stays in this database.
+CREATE TABLE IF NOT EXISTS pictures (
+  scope TEXT NOT NULL PRIMARY KEY,
+  media_type TEXT NOT NULL CHECK (media_type = 'image/png'),
+  bytes BLOB NOT NULL
 ) STRICT;
 
 -- Fixtures for a scaffold scope, including the sample day. Not source files.
@@ -223,6 +239,7 @@ type ScaffoldFileRow = {
   path: string;
   role: string;
   source: string;
+  edited: number;
 };
 
 type ScaffoldFixtureRow = {
@@ -244,6 +261,7 @@ export class Store {
         throw new Error(`advent.db schema version ${version} is not supported`);
       }
       db.exec(SCHEMA);
+      migrate(db);
       if (version !== SCHEMA_VERSION) db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       return new Store(db);
     } catch (error) {
@@ -254,6 +272,18 @@ export class Store {
 
   close(): void {
     this.db.close();
+  }
+
+  transaction<T>(run: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const value = run();
+      this.db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   putPage(page: Page): void {
@@ -375,15 +405,12 @@ export class Store {
 
   putScaffoldFile(file: ScaffoldFile): void {
     const path = assertScaffoldFile(file.scope, file.path, file.role, file.source);
-    this.db
-      .prepare(
-        `INSERT INTO scaffold_files (scope, path, role, source)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT (scope, path) DO UPDATE SET
-           role = excluded.role,
-           source = excluded.source`,
-      )
-      .run(file.scope, path, file.role, file.source);
+    const previous = this.scaffoldFile(file.scope, path);
+    const edited =
+      previous !== null && previous.role === "generated" && previous.source !== file.source
+        ? true
+        : (previous?.edited ?? false);
+    writeScaffoldFile(this.db, file.scope, path, file.role, file.source, edited);
   }
 
   /**
@@ -400,14 +427,14 @@ export class Store {
     if (role !== "generated") {
       throw new Error(`${storedPath} is the human's file and is left as it is.`);
     }
-    this.putScaffoldFile({ scope, path: storedPath, role, source });
+    writeScaffoldFile(this.db, scope, storedPath, role, source, false);
   }
 
   scaffoldFile(scope: string, path: string): ScaffoldFile | null {
     assertScope(scope);
     const stored = assertScaffoldPath(path);
     const row = this.db
-      .prepare("SELECT scope, path, role, source FROM scaffold_files WHERE scope = ? AND path = ?")
+      .prepare("SELECT scope, path, role, source, edited FROM scaffold_files WHERE scope = ? AND path = ?")
       .get(scope, stored) as ScaffoldFileRow | undefined;
     return row ? toScaffoldFile(row) : null;
   }
@@ -417,11 +444,38 @@ export class Store {
     assertScope(scope);
     const rows = this.db
       .prepare(
-        `SELECT scope, path, role, source FROM scaffold_files
+        `SELECT scope, path, role, source, edited FROM scaffold_files
          WHERE scope = ? ORDER BY path`,
       )
       .all(scope) as ScaffoldFileRow[];
     return rows.map(toScaffoldFile);
+  }
+
+  putPicture(scope: string, bytes: Buffer): void {
+    assertScope(scope);
+    if (!isPng(bytes)) throw new Error("The picture must be a PNG.");
+    if (bytes.length > 512 * 1024) throw new Error("The picture is too large.");
+    this.db
+      .prepare(
+        `INSERT INTO pictures (scope, media_type, bytes)
+         VALUES (?, 'image/png', ?)
+         ON CONFLICT (scope) DO UPDATE SET
+           media_type = excluded.media_type,
+           bytes = excluded.bytes`,
+      )
+      .run(scope, bytes);
+  }
+
+  picture(scope: string): Picture | null {
+    assertScope(scope);
+    const row = this.db
+      .prepare("SELECT scope, media_type, bytes FROM pictures WHERE scope = ?")
+      .get(scope) as { scope: string; media_type: string; bytes: Uint8Array } | undefined;
+    if (!row) return null;
+    if (row.media_type !== "image/png") throw new Error(`stored picture type ${row.media_type} is unknown`);
+    const bytes = Buffer.from(row.bytes);
+    if (!isPng(bytes)) throw new Error("The stored picture is not a PNG.");
+    return { scope: row.scope, mediaType: "image/png", bytes };
   }
 
   putScaffoldFixture(fixture: ScaffoldFixture): void {
@@ -561,6 +615,22 @@ export function openStore(filename: string): Store {
   return Store.open(filename);
 }
 
+/** "sample", or a calendar day written as "2025/3". */
+export function scaffoldScope(year: number, day: number): string {
+  assertDay(year, day);
+  return `${year}/${day}`;
+}
+
+function migrate(db: DatabaseSync): void {
+  const table = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scaffold_files'")
+    .get() as { name: string } | undefined;
+  if (!table) return;
+  const columns = db.prepare("PRAGMA table_info(scaffold_files)").all() as { name: string }[];
+  if (columns.some((column) => column.name === "edited")) return;
+  db.exec("ALTER TABLE scaffold_files ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
+}
+
 function userVersion(db: DatabaseSync): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number } | undefined;
   return row?.user_version ?? 0;
@@ -655,7 +725,29 @@ function toScaffoldFile(row: ScaffoldFileRow): ScaffoldFile {
     throw new Error(`stored scaffold role ${row.role} is unknown`);
   }
   if (row.role !== roleFor(path)) throw new Error(`stored role for ${path} is ${row.role}`);
-  return { scope: row.scope, path, role: row.role, source: row.source };
+  return { scope: row.scope, path, role: row.role, source: row.source, edited: row.edited === 1 };
+}
+
+function writeScaffoldFile(
+  db: DatabaseSync,
+  scope: string,
+  path: ScaffoldPath,
+  role: ScaffoldRole,
+  source: string,
+  edited: boolean,
+): void {
+  db.prepare(
+    `INSERT INTO scaffold_files (scope, path, role, source, edited)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (scope, path) DO UPDATE SET
+       role = excluded.role,
+       source = excluded.source,
+       edited = excluded.edited`,
+  ).run(scope, path, role, source, edited ? 1 : 0);
+}
+
+function isPng(bytes: Buffer): boolean {
+  return bytes.length >= 8 && bytes[0] === 0x89 && bytes.toString("ascii", 1, 4) === "PNG";
 }
 
 function toScaffoldFixture(row: ScaffoldFixtureRow): ScaffoldFixture {

@@ -6,10 +6,13 @@ import { describe, expect, test } from "vitest";
 import type { AdventHeaders, HttpGet, HttpResponse } from "./download";
 import { ensureAnswerWasm } from "./answer-wasm";
 import { createApp, type BenchCompile } from "./server";
+import type { ModelComplete } from "./scaffold-model";
 import { databaseFileName, openStore, type Store } from "./store";
 
 const UNLOCK = "2025-12-03T05:00:00.000Z";
 const SESSION = "cafebabe";
+const PNG =
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 describe("workshop server", () => {
 	test("asks for a session only when the download would be sent", async () => {
@@ -288,6 +291,104 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("a stubbed model response diffs the stored page, and accept refuses an edited file", async () => {
+		const part1 = "stored-part-one-9f3a";
+		const part2 = "stored-part-two-9f3a";
+		let seen = "";
+		let calls = 0;
+		const model: ModelComplete = async ({ user }) => {
+			calls += 1;
+			seen = user;
+			return JSON.stringify({
+				files: [
+					{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+					{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+					{ path: "Draw.js", source: "export function mount() {}\n" },
+				],
+				fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+				picture: PNG,
+			});
+		};
+		const http = recorder();
+		await withServer(
+			UNLOCK,
+			http.get,
+			async ({ base, store }) => {
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
+					status: 200,
+					body: { ok: false, message: "Download the page before scaffolding." },
+				});
+				expect(calls).toBe(0);
+
+				store.putPage({ year: 2025, day: 3, part: 1, text: part1, fetchedAt: UNLOCK });
+				store.putPage({ year: 2025, day: 3, part: 2, text: part2, fetchedAt: UNLOCK });
+				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
+				expect(seen).toBe(`${part1}\n\n${part2}`);
+				expect(JSON.stringify({ year: 2025, day: 3 })).not.toContain(part1);
+				expect(calls).toBe(1);
+				expect(http.calls).toEqual([]);
+				expect(asked.status).toBe(200);
+				expect(asked.body.ok).toBe(true);
+				const diff = asked.body.diff as { files: { path: string; action: string; lines: { kind: string; text: string }[] }[] };
+				expect(diff.files.find((file) => file.path === "Parse.hs")).toMatchObject({
+					action: "add",
+					lines: [
+						{ kind: "add", text: "module Parse where" },
+						{ kind: "add", text: "parse = Input" },
+					],
+				});
+
+				expect(await post(base, "/api/scaffold/accept", { year: 2025, day: 3, proposal: asked.body.proposal })).toEqual({
+					status: 200,
+					body: { ok: true },
+				});
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+
+				store.putScaffoldFile({
+					scope: "2025/3",
+					path: "Parse.hs",
+					role: "generated",
+					source: "module Parse where\nhuman\n",
+				});
+				const proposal = asked.body.proposal as { files: { path: string; source: string }[] };
+				proposal.files = proposal.files.map((file) =>
+					file.path === "Parse.hs" ? { ...file, source: "module Parse where\nmodel\n" } : file,
+				);
+				const refused = await post(base, "/api/scaffold/accept", { year: 2025, day: 3, proposal });
+				expect(refused.body).toEqual({
+					ok: false,
+					message: "Parse.hs has been edited, so this scaffold was not written.",
+				});
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
+				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
+			},
+			{ model },
+		);
+	});
+
+	test("scaffolding before unlock does not ask the model", async () => {
+		let calls = 0;
+		const model: ModelComplete = async () => {
+			calls += 1;
+			return "{}";
+		};
+		await withServer(
+			"2025-12-03T04:59:59.999Z",
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "page", fetchedAt: UNLOCK });
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
+					status: 200,
+					body: { ok: false, message: "This day is still locked." },
+				});
+				expect(calls).toBe(0);
+			},
+			{ model },
+		);
+	});
+
 	test("uses the dev clock for the day on screen", async () => {
 		const http = recorder();
 		await withServer("2025-12-03T04:00:00.000Z", http.get, async ({ base }) => {
@@ -319,7 +420,7 @@ async function withServer(
 	now: string,
 	http: HttpGet,
 	run: (ctx: { base: string; store: Store; dir: string }) => Promise<void>,
-	extras: { compile?: BenchCompile } = {},
+	extras: { compile?: BenchCompile; model?: ModelComplete } = {},
 ): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
 	const store = openStore(join(dir, databaseFileName));
@@ -329,6 +430,7 @@ async function withServer(
 		now: () => new Date(now),
 		publicDir: join(process.cwd(), "public"),
 		compile: extras.compile,
+		model: extras.model,
 	});
 	const running = await listen(server);
 	try {

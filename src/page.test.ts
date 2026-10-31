@@ -176,6 +176,7 @@ describe("workshop page", () => {
 		render(page, unlocked);
 		expect(page.getElementById("run")?.hidden).toBe(true);
 		expect(find(page, "no-scaffold")?.textContent).toContain("no scaffold");
+		expect(find(page, "scaffold-day")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.tag === "textarea")).toBe(false);
 	});
 
@@ -251,6 +252,49 @@ describe("workshop page", () => {
 		});
 		expect(find(page, "official-answer")?.textContent).toBe("42");
 		expect(find(page, "copy-answer")?.textContent).toBe("Copy");
+	});
+
+	test("a stubbed scaffold diff is on the page, including a refused write", () => {
+		const page = fakeDocument();
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false });
+		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold this day");
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
+			{
+				review: {
+					proposal: { picture: "abc" },
+					diff: {
+						refusal: "Parse.hs has been edited, so this scaffold was not written.",
+						fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+						files: [
+							{
+								path: "Parse.hs",
+								action: "blocked",
+								note: null,
+								lines: [
+									{ kind: "del", text: "human" },
+									{ kind: "add", text: "module Parse where" },
+								],
+							},
+						],
+					},
+				},
+			},
+		);
+		expect(find(page, "scaffold-refused")?.textContent).toBe(
+			"Parse.hs has been edited, so this scaffold was not written.",
+		);
+		expect(find(page, "diff-Parse.hs")?.className).toBe("diff");
+		const lines = walk(find(page, "diff-Parse.hs") ?? null).map((node) => node.textContent);
+		expect(lines).toContain("+ module Parse where");
+		expect(lines).toContain("- human");
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 · example · expected 0")).toBe(
+			true,
+		);
+		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
+		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
 	});
 
 	test("a throttled result reports the time left", () => {
@@ -352,6 +396,8 @@ type Node = {
 	value: string;
 	innerHTML: string;
 	dataset: Record<string, string>;
+	alt: string;
+	src: string;
 	children: Node[];
 	append: (...nodes: Node[]) => void;
 	replaceChildren: (...nodes: Node[]) => void;
@@ -372,6 +418,8 @@ function fakeDocument() {
 			value: "",
 			innerHTML: "",
 			dataset: {},
+			alt: "",
+			src: "",
 			children: [],
 			append(...nodes) {
 				this.children.push(...nodes);

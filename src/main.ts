@@ -1,11 +1,20 @@
+import { loadEnv } from "./env";
+import { xaiModel } from "./scaffold-model";
 import { createApp } from "./server";
 import { databaseFileName, openStore } from "./store";
+
+loadEnv();
 
 const port = Number(process.env.PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1) throw new Error(`PORT must be a positive integer, got ${process.env.PORT}`);
 
 const store = openStore(databaseFileName);
-const server = createApp({ store, now: clock() });
+const apiKey = process.env.XAI_API_KEY;
+const server = createApp({
+  store,
+  now: clock(),
+  model: apiKey ? xaiModel({ apiKey, model: process.env.XAI_MODEL }) : undefined,
+});
 server.listen(port, "127.0.0.1", () => {
   console.log(`Workshop at http://127.0.0.1:${port}`);
 });

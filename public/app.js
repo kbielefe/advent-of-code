@@ -68,13 +68,18 @@ export function render(doc, state, session = {}) {
 	if (state.canDownloadPart1) buttons.push(action(doc, "Download part 1", "page", 1));
 	if (state.canDownloadPart2) buttons.push(action(doc, "Download part 2", "page", 2));
 	if (state.canDownloadInput) buttons.push(action(doc, "Download input", "input"));
+	if (!state.locked && state.part1 !== null) buttons.push(scaffoldButton(doc, session.scaffolding === true));
 	if (buttons.length > 0) {
 		const actions = doc.createElement("div");
 		actions.className = "actions";
-		for (const button of buttons) button.disabled = running;
+		for (const button of buttons) {
+			if (button.dataset.target) button.disabled = running;
+		}
 		actions.append(...buttons);
 		panel.append(actions);
 	}
+
+	if (session.review) panel.append(renderReview(doc, session.review, session.scaffolding === true));
 
 	if (!scaffold) {
 		if (!state.locked) {
@@ -355,6 +360,100 @@ function action(doc, label, target, part) {
 	return button;
 }
 
+function scaffoldButton(doc, scaffolding) {
+	const button = doc.createElement("button");
+	button.id = "scaffold-day";
+	button.type = "button";
+	button.className = "action";
+	button.dataset.scaffold = "request";
+	button.disabled = scaffolding;
+	button.textContent = "Scaffold this day";
+	return button;
+}
+
+function renderReview(doc, review, scaffolding) {
+	const section = doc.createElement("section");
+	section.id = "scaffold-review";
+	const heading = doc.createElement("h2");
+	heading.textContent = "Scaffold";
+	section.append(heading);
+
+	const refused = doc.createElement("p");
+	refused.id = "scaffold-refused";
+	refused.setAttribute?.("role", "alert");
+	refused.textContent = review.diff?.refusal ?? "";
+	section.append(refused);
+
+	for (const file of review.diff?.files ?? []) {
+		const block = doc.createElement("article");
+		const title = doc.createElement("h3");
+		title.textContent = `${file.path} · ${fileLabel(file.action)}`;
+		block.append(title);
+		if (file.note) {
+			const note = doc.createElement("p");
+			note.textContent = file.note;
+			block.append(note);
+		}
+		const pre = doc.createElement("pre");
+		pre.id = `diff-${file.path}`;
+		pre.className = "diff";
+		for (const line of file.lines ?? []) {
+			const row = doc.createElement("div");
+			row.className = line.kind === "add" ? "diff-add" : line.kind === "del" ? "diff-del" : "diff-same";
+			const prefix = line.kind === "add" ? "+ " : line.kind === "del" ? "- " : "  ";
+			row.textContent = `${prefix}${line.text}`;
+			pre.append(row);
+		}
+		block.append(pre);
+		section.append(block);
+	}
+
+	const fixtures = doc.createElement("section");
+	const fixtureHeading = doc.createElement("h3");
+	fixtureHeading.textContent = "Fixtures";
+	fixtures.append(fixtureHeading);
+	const fixtureList = doc.createElement("ul");
+	fixtureList.id = "scaffold-fixtures";
+	for (const fixture of review.diff?.fixtures ?? []) {
+		const item = doc.createElement("li");
+		item.textContent = `Part ${fixture.part} · ${fixture.name} · expected ${fixture.expected}`;
+		fixtureList.append(item);
+	}
+	if ((review.diff?.fixtures ?? []).length === 0) {
+		const empty = doc.createElement("p");
+		empty.textContent = "No fixtures.";
+		fixtures.append(empty);
+	}
+	fixtures.append(fixtureList);
+	section.append(fixtures);
+
+	if (review.proposal?.picture) {
+		const image = doc.createElement("img");
+		image.id = "scaffold-picture";
+		image.alt = "Scenario picture";
+		image.src = `data:image/png;base64,${review.proposal.picture}`;
+		section.append(image);
+	}
+
+	const accept = doc.createElement("button");
+	accept.id = "scaffold-accept";
+	accept.type = "button";
+	accept.className = "action";
+	accept.dataset.scaffold = "accept";
+	accept.disabled = scaffolding;
+	accept.textContent = "Accept";
+	section.append(accept);
+	return section;
+}
+
+function fileLabel(action) {
+	if (action === "add") return "new";
+	if (action === "replace") return "replace";
+	if (action === "keep") return "left as it is";
+	if (action === "blocked") return "edited";
+	return "unchanged";
+}
+
 function stored(doc, label, text) {
 	const block = doc.createElement("section");
 	block.className = "stored";
@@ -373,8 +472,17 @@ function boot(doc) {
 	let ticking = 0;
 	let saveTimer = 0;
 	const bench = { part: 1, stubs: {}, open: {}, results: {}, running: false };
+	let review = null;
+	let scaffolding = false;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
+		const scaffoldAction = event.target.closest?.("[data-scaffold]");
+		if (scaffoldAction) {
+			if (scaffoldAction.disabled || busy || bench.running) return;
+			if (scaffoldAction.dataset.scaffold === "accept") void beginAccept();
+			else void beginScaffold();
+			return;
+		}
 		const copy = event.target.closest?.("#copy-answer");
 		if (copy) {
 			void copyAnswer(doc, bench.results[bench.part]?.answer);
@@ -441,6 +549,7 @@ function boot(doc) {
 
 	async function beginDownload(target) {
 		busy = true;
+		doc.getElementById("notice").dataset.hold = "";
 		try {
 			const result = await runDownload(io, prompt, target);
 			doc.getElementById("notice").textContent = describeResult(result);
@@ -466,8 +575,81 @@ function boot(doc) {
 			stubs: bench.stubs,
 			open: bench.open,
 			results: bench.results,
+			review,
+			scaffolding,
 			keepNotice: true,
 		};
+	}
+
+	async function beginScaffold() {
+		if (busy || bench.running || !state) return;
+		busy = true;
+		scaffolding = true;
+		const notice = doc.getElementById("notice");
+		notice.dataset.hold = "scaffold";
+		notice.classList.add("quiet");
+		notice.textContent = "Asking the model.";
+		render(doc, state, session());
+		try {
+			const result = await postJson("/api/scaffold", { year: state.year, day: state.day });
+			if (!result.ok) {
+				review = null;
+				notice.classList.remove("quiet");
+				notice.textContent = result.message ?? "The scaffold was not prepared.";
+				return;
+			}
+			review = { proposal: result.proposal, diff: result.diff };
+			notice.classList.remove("quiet");
+			notice.textContent = "";
+		} catch (error) {
+			review = null;
+			notice.classList.remove("quiet");
+			notice.textContent = error instanceof Error ? error.message : "The scaffold was not prepared.";
+		} finally {
+			busy = false;
+			scaffolding = false;
+			if (!review) notice.dataset.hold = "";
+			render(doc, state, session());
+		}
+	}
+
+	async function beginAccept() {
+		if (busy || bench.running || !state || !review) return;
+		busy = true;
+		scaffolding = true;
+		const notice = doc.getElementById("notice");
+		notice.dataset.hold = "scaffold";
+		notice.classList.add("quiet");
+		notice.textContent = "Storing the scaffold.";
+		render(doc, state, session());
+		try {
+			const result = await postJson("/api/scaffold/accept", {
+				year: state.year,
+				day: state.day,
+				proposal: review.proposal,
+			});
+			if (!result.ok) {
+				review = {
+					...review,
+					diff: { ...review.diff, refusal: result.message ?? "This scaffold was not written." },
+				};
+				notice.classList.remove("quiet");
+				notice.dataset.hold = "";
+				notice.textContent = "";
+				return;
+			}
+			review = null;
+			notice.classList.add("quiet");
+			notice.textContent = "Scaffold stored.";
+			await refresh();
+		} catch (error) {
+			notice.classList.remove("quiet");
+			notice.textContent = error instanceof Error ? error.message : "This scaffold was not written.";
+		} finally {
+			busy = false;
+			scaffolding = false;
+			render(doc, state, session());
+		}
 	}
 
 	function scheduleSave(part, source) {
@@ -541,6 +723,7 @@ function boot(doc) {
 		const changed = !state || state.year !== next.year || state.day !== next.day;
 		state = next;
 		if (changed) {
+			review = null;
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));

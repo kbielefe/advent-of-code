@@ -146,7 +146,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(5);
+        expect(version.user_version).toBe(6);
       } finally {
         db.close();
       }
@@ -264,6 +264,60 @@ describe("local store", () => {
       read(file, (store) => {
         expect(store.parser(2025, 3)).toBe("module Parse where\n");
         expect(store.scaffoldFile("sample", "Draw.js")?.role).toBe("generated");
+      });
+    });
+  });
+
+  test("keeps a picture and marks a changed generated file as edited", () => {
+    withFile((file) => {
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      write(file, (store) => {
+        store.putScaffoldFile({
+          scope: "2025/3",
+          path: "Parse.hs",
+          role: "generated",
+          source: "module Parse where\n",
+        });
+        expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(false);
+        store.putScaffoldFile({
+          scope: "2025/3",
+          path: "Parse.hs",
+          role: "generated",
+          source: "module Parse where\nhuman\n",
+        });
+        expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(true);
+        store.putPicture("2025/3", png);
+        expect(store.picture("2025/3")?.bytes.equals(png)).toBe(true);
+      });
+      read(file, (store) => {
+        expect(store.scaffoldFile("2025/3", "Parse.hs")).toMatchObject({ edited: true, source: "module Parse where\nhuman\n" });
+        expect(store.picture("2025/3")?.bytes.equals(png)).toBe(true);
+      });
+    });
+  });
+
+  test("upgrades a scaffold file from before edited was stored", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 5;
+        CREATE TABLE scaffold_files (
+          scope TEXT NOT NULL,
+          path TEXT NOT NULL,
+          role TEXT NOT NULL,
+          source TEXT NOT NULL,
+          PRIMARY KEY (scope, path)
+        );
+      `);
+      created
+        .prepare("INSERT INTO scaffold_files (scope, path, role, source) VALUES ('2025/3', 'Draw.js', 'generated', 'export {}\n')")
+        .run();
+      created.close();
+      write(file, (store) => {
+        expect(store.scaffoldFile("2025/3", "Draw.js")).toMatchObject({ source: "export {}\n", edited: false });
       });
     });
   });

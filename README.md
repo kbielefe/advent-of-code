@@ -34,3 +34,5 @@ haskell/compile haskell/answer/Answer.hs
 A day's Haskell and its drawing live in `advent.db`. The files are generated `Parse.hs`, `Draw.js`, and `Export.hs`, and the human's `Solve.hs`. Fixtures are rows in that database. This layout is not committed.
 
 A compile writes those files to a temporary directory and `haskell/compile` mounts that directory. The directory is removed when the compile finishes. The instructions for the model are `src/scaffold-prompt.md`. The sample day is not a puzzle. Its scope is `sample`, and it compiles with the same Podman image.
+
+On a day whose page is already stored, Scaffold asks the model and shows the diff. Accept writes `Parse.hs` and `Draw.js` when they have not been edited, writes `Solve.hs` only when it is not there yet, and stores the fixtures and the scenario picture in `advent.db`. An edited generated file is left as it is, and that accept is refused. The model is `grok-4.7` unless `XAI_MODEL` names another one.

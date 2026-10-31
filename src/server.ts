@@ -5,10 +5,22 @@ import { fileURLToPath } from "node:url";
 import { compileBench, prepareBench } from "./bench";
 import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadResult, type HttpGet } from "./download";
 import { adjacent, defaultDay, isEventDay } from "./events";
-import { type Part, type Store } from "./store";
+import {
+  acceptScaffold,
+  diffScaffold,
+  proposalFromClient,
+  proposalFromModel,
+  puzzleText,
+  scaffoldPrompt,
+  type ScaffoldDiff,
+  type ScaffoldProposal,
+} from "./scaffold-accept";
+import { type ModelComplete } from "./scaffold-model";
+import { scaffoldScope, type Part, type Store } from "./store";
 
 const MAX_BODY = 4096;
 const MAX_SOURCE = 1_000_000;
+const MAX_SCAFFOLD = 4_000_000;
 
 const STATIC: Record<string, string> = {
   "/": "index.html",
@@ -67,6 +79,8 @@ export type AppOptions = {
   now?: () => Date;
   publicDir?: string;
   compile?: BenchCompile;
+  /** When omitted, scaffolding reports that the key is not set. */
+  model?: ModelComplete;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -79,7 +93,7 @@ export function createApp(options: AppOptions): Server {
   let compiling = false;
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, gate).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, gate).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -107,6 +121,7 @@ async function handle(
   wasiDir: string,
   answerWasm: string,
   compile: BenchCompile,
+  model: ModelComplete | undefined,
   gate: () => { taken: boolean; release: () => void },
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -163,6 +178,25 @@ async function handle(
     } finally {
       held.release();
     }
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold") {
+    const body = await readJson(req);
+    sendJson(res, 200, await prepareScaffold(store, bodyDay(body), now(), model));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/accept") {
+    const body = await readJson(req, MAX_SCAFFOLD);
+    const when = bodyDay(body);
+    let proposal: ScaffoldProposal;
+    try {
+      proposal = proposalFromClient(field(body, "proposal"));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
+      sendJson(res, 200, { ok: false, message });
+      return;
+    }
+    sendJson(res, 200, acceptScaffold(store, when.year, when.day, proposal));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {
@@ -272,6 +306,36 @@ function parseDay(year: unknown, day: unknown): { year: number; day: number } {
 function field(body: unknown, key: string): unknown {
   if (typeof body !== "object" || body === null || !(key in body)) return undefined;
   return (body as Record<string, unknown>)[key];
+}
+
+async function prepareScaffold(
+  store: Store,
+  when: { year: number; day: number },
+  now: Date,
+  model: ModelComplete | undefined,
+): Promise<{ ok: false; message: string } | { ok: true; proposal: ScaffoldProposal; diff: ScaffoldDiff }> {
+  if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
+    return { ok: false, message: "This day is still locked." };
+  }
+  const part1 = store.page(when.year, when.day, 1)?.text ?? null;
+  if (part1 === null) return { ok: false, message: "Download the page before scaffolding." };
+  if (!model) return { ok: false, message: "XAI_API_KEY is not set." };
+  const part2 = store.page(when.year, when.day, 2)?.text ?? null;
+  let raw: string;
+  try {
+    raw = await model({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The model request failed.";
+    return { ok: false, message };
+  }
+  let proposal: ScaffoldProposal;
+  try {
+    proposal = proposalFromModel(raw);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
+    return { ok: false, message };
+  }
+  return { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) };
 }
 
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {

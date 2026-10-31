@@ -25,3 +25,11 @@ When the day is a grid, `Draw.js` drives the shared grid. Import it with `import
 When the day is not a grid, write the drawing in `Draw.js` for that day. Do not use the shared grid.
 
 The app stores your files in SQLite. It mounts them into the compiler only while it compiles, then removes the mount.
+
+Reply with one JSON object and no other text. The object has `files`, `fixtures`, and `picture`.
+
+`files` is an array of `{ "path", "source" }`. The only paths are `Parse.hs`, `Solve.hs`, and `Draw.js`. Include `Parse.hs` and `Draw.js`. Include `Solve.hs` when you are writing its stubs. Do not include `Export.hs`. `source` is the whole file.
+
+`fixtures` is an array of `{ "part", "name", "input", "expected" }`. `part` is 1 or 2. `expected` is the value the puzzle states for that example. If the puzzle does not state it, leave the fixture out.
+
+`picture` is a base64-encoded PNG of a scene for the day. Do not draw puzzle prose into the picture.

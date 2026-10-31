@@ -1,0 +1,260 @@
+import { readFileSync } from "node:fs";
+import {
+  scaffoldScope,
+  type Part,
+  type Store,
+} from "./store";
+
+export const scaffoldPrompt = readFileSync(new URL("./scaffold-prompt.md", import.meta.url), "utf8");
+
+const PROPOSAL_PATHS = ["Parse.hs", "Solve.hs", "Draw.js"] as const;
+export type ProposalPath = (typeof PROPOSAL_PATHS)[number];
+
+export type ScaffoldProposal = {
+  files: { path: ProposalPath; source: string }[];
+  fixtures: { part: Part; name: string; input: string; expected: string }[];
+  /** Base64 PNG, without a data-URL prefix. */
+  picture: string;
+};
+
+export type DiffLine = { kind: "same" | "add" | "del"; text: string };
+
+export type FileDiff = {
+  path: ProposalPath;
+  action: "add" | "replace" | "same" | "keep" | "blocked";
+  note: string | null;
+  lines: DiffLine[];
+};
+
+export type ScaffoldDiff = {
+  files: FileDiff[];
+  fixtures: ScaffoldProposal["fixtures"];
+  refusal: string | null;
+};
+
+/** The user message is the stored page text. Part 2 follows part 1 when it is stored. */
+export function puzzleText(part1: string, part2: string | null): string {
+  if (part2 === null) return part1;
+  return `${part1}\n\n${part2}`;
+}
+
+export function proposalFromModel(text: string): ScaffoldProposal {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  const raw = fenced ? fenced[1] : text;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("The model did not return a scaffold.");
+  try {
+    return proposalFromClient(JSON.parse(raw.slice(start, end + 1)) as unknown);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("The model did not return a scaffold.");
+    throw error;
+  }
+}
+
+export function proposalFromClient(value: unknown): ScaffoldProposal {
+  if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.files)) throw new Error("The scaffold has no files.");
+  const files = record.files.map(asFile);
+  const seen = new Set<string>();
+  for (const file of files) {
+    if (seen.has(file.path)) throw new Error(`${file.path} is listed twice.`);
+    seen.add(file.path);
+  }
+  for (const path of ["Parse.hs", "Draw.js"] as const) {
+    if (!seen.has(path)) throw new Error(`The scaffold has no ${path}.`);
+  }
+  if (!Array.isArray(record.fixtures)) throw new Error("The scaffold has no fixtures.");
+  const fixtures = record.fixtures.map(asFixture);
+  const names = new Set<string>();
+  for (const fixture of fixtures) {
+    const key = `${fixture.part}\n${fixture.name}`;
+    if (names.has(key)) throw new Error(`Fixture ${fixture.name} is listed twice.`);
+    names.add(key);
+  }
+  if (typeof record.picture !== "string" || record.picture.trim() === "") {
+    throw new Error("The scaffold has no picture.");
+  }
+  return { files, fixtures, picture: pngBytes(record.picture).toString("base64") };
+}
+
+export function diffScaffold(store: Store, scope: string, proposal: ScaffoldProposal): ScaffoldDiff {
+  const blocked = blockedPaths(store, scope, proposal);
+  const files: FileDiff[] = [];
+  for (const path of PROPOSAL_PATHS) {
+    const next = proposal.files.find((file) => file.path === path);
+    const stored = store.scaffoldFile(scope, path);
+    if (!next && !stored) continue;
+    if (!next) continue;
+    if (path === "Solve.hs" && stored && stored.source !== next.source) {
+      files.push({
+        path,
+        action: "keep",
+        note: "Solve.hs is the human's file and is left as it is.",
+        lines: [],
+      });
+      continue;
+    }
+    if (!stored) {
+      files.push({ path, action: "add", note: null, lines: lineDiff("", next.source) });
+      continue;
+    }
+    if (stored.source === next.source) {
+      files.push({ path, action: "same", note: "Unchanged.", lines: [] });
+      continue;
+    }
+    files.push({
+      path,
+      action: blocked.includes(path) ? "blocked" : "replace",
+      note: null,
+      lines: lineDiff(stored.source, next.source),
+    });
+  }
+  return { files, fixtures: proposal.fixtures, refusal: editedRefusal(blocked) };
+}
+
+export function acceptScaffold(
+  store: Store,
+  year: number,
+  day: number,
+  proposal: ScaffoldProposal,
+): { ok: true } | { ok: false; message: string } {
+  const scope = scaffoldScope(year, day);
+  try {
+    store.transaction(() => {
+      const diff = diffScaffold(store, scope, proposal);
+      if (diff.refusal) throw new Refusal(diff.refusal);
+      for (const file of proposal.files) {
+        if (file.path === "Solve.hs") {
+          if (store.scaffoldFile(scope, "Solve.hs") === null) {
+            store.putScaffoldFile({ scope, path: "Solve.hs", role: "human", source: file.source });
+          }
+          continue;
+        }
+        const stored = store.scaffoldFile(scope, file.path);
+        if (stored?.source === file.source) continue;
+        store.putGeneratedScaffoldFile(scope, file.path, file.source);
+      }
+      for (const fixture of proposal.fixtures) {
+        store.putScaffoldFixture({ scope, ...fixture });
+      }
+      store.putPicture(scope, pngBytes(proposal.picture));
+    });
+  } catch (error) {
+    if (error instanceof Refusal) return { ok: false, message: error.message };
+    throw error;
+  }
+  return { ok: true };
+}
+
+export function pngBytes(picture: string): Buffer {
+  const trimmed = picture.trim().replace(/^data:image\/png;base64,/i, "").replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) throw new Error("The picture must be a PNG.");
+  const bytes = Buffer.from(trimmed, "base64");
+  if (bytes.length < 8 || bytes[0] !== 0x89 || bytes.toString("ascii", 1, 4) !== "PNG") {
+    throw new Error("The picture must be a PNG.");
+  }
+  if (bytes.length > 512 * 1024) throw new Error("The picture is too large.");
+  return bytes;
+}
+
+class Refusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Refusal";
+  }
+}
+
+function blockedPaths(store: Store, scope: string, proposal: ScaffoldProposal): ProposalPath[] {
+  const blocked: ProposalPath[] = [];
+  for (const path of ["Parse.hs", "Draw.js"] as const) {
+    const next = proposal.files.find((file) => file.path === path);
+    if (!next) continue;
+    const stored = store.scaffoldFile(scope, path);
+    if (stored?.edited && stored.source !== next.source) blocked.push(path);
+  }
+  return blocked;
+}
+
+function editedRefusal(paths: string[]): string | null {
+  if (paths.length === 0) return null;
+  const listed = paths.length === 1 ? paths[0] : `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)}`;
+  const verb = paths.length === 1 ? "has" : "have";
+  return `${listed} ${verb} been edited, so this scaffold was not written.`;
+}
+
+function asFile(value: unknown): { path: ProposalPath; source: string } {
+  if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
+  const record = value as Record<string, unknown>;
+  if (record.path === "Export.hs") throw new Error("The app writes Export.hs.");
+  if (!isProposalPath(record.path)) throw new Error("Scaffold files are Parse.hs, Solve.hs, and Draw.js.");
+  if (typeof record.source !== "string" || record.source.length === 0) {
+    throw new Error(`${record.path} is empty.`);
+  }
+  return { path: record.path, source: record.source };
+}
+
+function asFixture(value: unknown): ScaffoldProposal["fixtures"][number] {
+  if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
+  const record = value as Record<string, unknown>;
+  if (record.part !== 1 && record.part !== 2) throw new Error("A fixture part must be 1 or 2.");
+  if (typeof record.name !== "string" || record.name.length === 0) throw new Error("A fixture needs a name.");
+  if (typeof record.input !== "string") throw new Error(`Fixture ${record.name} needs an input.`);
+  if (typeof record.expected !== "string") throw new Error(`Fixture ${record.name} needs an expected value.`);
+  return { part: record.part, name: record.name, input: record.input, expected: record.expected };
+}
+
+function isProposalPath(path: unknown): path is ProposalPath {
+  return path === "Parse.hs" || path === "Solve.hs" || path === "Draw.js";
+}
+
+function lineDiff(before: string, after: string): DiffLine[] {
+  const older = linesOf(before);
+  const newer = linesOf(after);
+  if (older.length * newer.length > 400_000) {
+    return [
+      ...older.map((text) => ({ kind: "del" as const, text })),
+      ...newer.map((text) => ({ kind: "add" as const, text })),
+    ];
+  }
+  const next = Array.from({ length: older.length + 1 }, () => new Array<number>(newer.length + 1).fill(0));
+  for (let row = older.length - 1; row >= 0; row -= 1) {
+    for (let col = newer.length - 1; col >= 0; col -= 1) {
+      next[row][col] =
+        older[row] === newer[col] ? next[row + 1][col + 1] + 1 : Math.max(next[row + 1][col], next[row][col + 1]);
+    }
+  }
+  const lines: DiffLine[] = [];
+  let row = 0;
+  let col = 0;
+  while (row < older.length && col < newer.length) {
+    if (older[row] === newer[col]) {
+      lines.push({ kind: "same", text: older[row] });
+      row += 1;
+      col += 1;
+    } else if (next[row + 1][col] >= next[row][col + 1]) {
+      lines.push({ kind: "del", text: older[row] });
+      row += 1;
+    } else {
+      lines.push({ kind: "add", text: newer[col] });
+      col += 1;
+    }
+  }
+  while (row < older.length) {
+    lines.push({ kind: "del", text: older[row] });
+    row += 1;
+  }
+  while (col < newer.length) {
+    lines.push({ kind: "add", text: newer[col] });
+    col += 1;
+  }
+  return lines;
+}
+
+function linesOf(source: string): string[] {
+  if (source === "") return [];
+  const lines = source.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return lines;
+}
