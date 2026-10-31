@@ -429,6 +429,7 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold this day");
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "stored page")).toBe(false);
 		expect(find(page, "scaffold-day")?.className).toBe("action is-working");
 		expect(find(page, "scaffold-day")?.disabled).toBe(true);
 

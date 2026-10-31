@@ -200,7 +200,10 @@ export function render(doc, state, session = {}) {
 		run.disabled = running;
 	}
 	const main = doc.querySelector?.("main");
-	if (main?.classList) main.classList.toggle("bench-open", scaffold !== null);
+	if (main?.classList) {
+		main.classList.toggle("bench-open", scaffold !== null);
+		main.classList.toggle("is-scaffolding", session.scaffolding === true);
+	}
 
 	const panel = doc.getElementById("panel");
 	panel.className = scaffold ? "bench-panel" : "card";
@@ -239,9 +242,11 @@ export function render(doc, state, session = {}) {
 			empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
 			panel.append(empty);
 		}
-		if (state.part1 !== null) panel.append(stored(doc, "Part 1", state.part1));
-		if (state.part2 !== null) panel.append(stored(doc, "Part 2", state.part2));
-		if (state.input !== null) panel.append(stored(doc, "Input", state.input));
+		if (session.scaffolding !== true) {
+			if (state.part1 !== null) panel.append(stored(doc, "Part 1", state.part1));
+			if (state.part2 !== null) panel.append(stored(doc, "Part 2", state.part2));
+			if (state.input !== null) panel.append(stored(doc, "Input", state.input));
+		}
 	} else {
 		panel.append(renderBench(doc, scaffold, session));
 	}
@@ -668,9 +673,9 @@ function fileLabel(action) {
 }
 
 function stored(doc, label, text) {
-	const block = doc.createElement("section");
+	const block = doc.createElement("details");
 	block.className = "stored";
-	const heading = doc.createElement("h3");
+	const heading = doc.createElement("summary");
 	heading.textContent = label;
 	const pre = doc.createElement("pre");
 	pre.textContent = text;
