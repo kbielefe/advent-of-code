@@ -6,7 +6,7 @@ dist
 advent.db
 advent.db-*
 
-# XAI_API_KEY for the local server.
+# Machine-local settings, including the Alloy OTLP endpoint.
 .env
 
 # Wasm written by haskell/compile.

@@ -1,3 +1,4 @@
+import { SpanStatusCode, type Attributes } from "@opentelemetry/api";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
@@ -17,6 +18,7 @@ import {
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
 import { scaffoldScope, type Part, type Store } from "./store";
+import { withSpan } from "./telemetry";
 
 const MAX_BODY = 4096;
 const MAX_SOURCE = 1_000_000;
@@ -201,7 +203,7 @@ async function handle(
       sendJson(res, 200, { ok: false, message });
       return;
     }
-    sendJson(res, 200, acceptScaffold(store, when.year, when.day, proposal));
+    sendJson(res, 200, await accept(store, when.year, when.day, proposal));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {
@@ -295,12 +297,38 @@ async function download(
   target: unknown,
   part: unknown,
 ): Promise<DownloadResult> {
-  if (target === "input") return client.downloadInput(year, day);
-  if (target === "page") {
-    if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
-    return client.downloadPage(year, day, part);
-  }
-  throw new Error("target must be page or input");
+  const attributes: Attributes = {
+    "aoc.year": year,
+    "aoc.day": day,
+    "download.target": target === "page" || target === "input" ? target : "unknown",
+  };
+  if (part === 1 || part === 2) attributes["download.part"] = part;
+  return withSpan("download", attributes, async (span) => {
+    let result: DownloadResult;
+    if (target === "input") result = await client.downloadInput(year, day);
+    else if (target === "page") {
+      if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
+      result = await client.downloadPage(year, day, part);
+    } else {
+      throw new Error("target must be page or input");
+    }
+    span.setAttribute("download.outcome", result.ok ? "ok" : result.reason);
+    if (!result.ok && result.reason === "http") span.setAttribute("http.response.status_code", result.status);
+    return result;
+  });
+}
+
+async function accept(
+  store: Store,
+  year: number,
+  day: number,
+  proposal: ScaffoldProposal,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  return withSpan("scaffold.accept", { "aoc.year": year, "aoc.day": day }, async (span) => {
+    const result = acceptScaffold(store, year, day, proposal);
+    span.setAttribute("scaffold.outcome", result.ok ? "written" : "refused");
+    return result;
+  });
 }
 
 function queryDay(url: URL, now: Date): { year: number; day: number } {
@@ -333,29 +361,48 @@ async function prepareScaffold(
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
 ): Promise<{ ok: false; message: string; reason?: string } | { ok: true; proposal: ScaffoldProposal; diff: ScaffoldDiff }> {
-  if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
-    return { ok: false, message: "This day is still locked." };
-  }
-  const part1 = store.page(when.year, when.day, 1)?.text ?? null;
-  if (part1 === null) return { ok: false, message: "Download the page before scaffolding." };
-  const complete = scaffoldModel(store, model, modelFromKey);
-  if (!complete) return { ok: false, reason: "no-key", message: "The xAI key is not set." };
-  const part2 = store.page(when.year, when.day, 2)?.text ?? null;
-  let raw: string;
-  try {
-    raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The model request failed.";
-    return { ok: false, message };
-  }
-  let proposal: ScaffoldProposal;
-  try {
-    proposal = proposalFromModel(raw);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
-    return { ok: false, message };
-  }
-  return { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) };
+  return withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
+    const finish = (outcome: string, failed = false) => {
+      span.setAttribute("scaffold.outcome", outcome);
+      if (failed) span.setStatus({ code: SpanStatusCode.ERROR });
+    };
+    if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
+      finish("locked");
+      return { ok: false, message: "This day is still locked." };
+    }
+    const part1 = store.page(when.year, when.day, 1)?.text ?? null;
+    if (part1 === null) {
+      finish("no-page");
+      return { ok: false, message: "Download the page before scaffolding." };
+    }
+    const complete = scaffoldModel(store, model, modelFromKey);
+    if (!complete) {
+      finish("no-key");
+      return { ok: false, reason: "no-key", message: "The xAI key is not set." };
+    }
+    const part2 = store.page(when.year, when.day, 2)?.text ?? null;
+    span.setAttribute("scaffold.part2", part2 !== null);
+    let raw: string;
+    try {
+      raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
+    } catch (error) {
+      finish("model-error", true);
+      const message = error instanceof Error ? error.message : "The model request failed.";
+      return { ok: false, message };
+    }
+    let proposal: ScaffoldProposal;
+    try {
+      proposal = proposalFromModel(raw);
+    } catch (error) {
+      finish("unparsed", true);
+      const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
+      return { ok: false, message };
+    }
+    finish("proposed");
+    span.setAttribute("scaffold.file_count", proposal.files.length);
+    span.setAttribute("scaffold.fixture_count", proposal.fixtures.length);
+    return { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) };
+  });
 }
 
 function scaffoldModel(

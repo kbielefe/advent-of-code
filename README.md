@@ -36,3 +36,9 @@ A day's Haskell and its drawing live in `advent.db`. The files are generated `Pa
 A compile writes those files to a temporary directory and `haskell/compile` mounts that directory. The directory is removed when the compile finishes. The instructions for the model are `src/scaffold-prompt.md`. The sample day is not a puzzle. Its scope is `sample`, and it compiles with the same Podman image.
 
 On a day whose page is already stored, Scaffold asks the model and shows the diff. Accept writes `Parse.hs` and `Draw.js` when they have not been edited, writes `Export.hs`, writes `Solve.hs` only when it is not there yet, and stores the fixtures and the scenario picture in `advent.db`. An edited generated file is left as it is, and that accept is refused. The day page shows the stored scenario picture from `advent.db`, and a day without one says so. The model is `grok-4.7` unless `XAI_MODEL` names another one.
+
+## Telemetry
+
+`npm start` exports traces, metrics, and logs to the local Alloy OTLP receiver. The default endpoint is `http://127.0.0.1:4318` with `http/protobuf`. A gitignored `.env` can set the standard `OTEL_*` variables. `OTEL_SDK_DISABLED=true` turns export off.
+
+The day poll and static files are not traced. A scaffold chat span records the model, the HTTP status, how long it took, character counts, and token counts when the API reports them. The prompt, the puzzle text, the scaffold body, and the xAI key are not telemetry.

@@ -1,8 +1,17 @@
 import { loadEnv } from "./env";
+import { setupTelemetry } from "./otel";
 import { createApp } from "./server";
 import { databaseFileName, openStore } from "./store";
 
 loadEnv();
+const telemetry = setupTelemetry();
+const stop = (code: number) => {
+  void Promise.resolve(telemetry?.shutdown()).finally(() => {
+    process.exit(code);
+  });
+};
+process.once("SIGINT", () => stop(130));
+process.once("SIGTERM", () => stop(0));
 
 const port = Number(process.env.PORT ?? 4173);
 if (!Number.isInteger(port) || port < 1) throw new Error(`PORT must be a positive integer, got ${process.env.PORT}`);
