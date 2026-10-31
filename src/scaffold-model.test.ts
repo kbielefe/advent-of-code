@@ -5,7 +5,7 @@ import { SpanStatusCode, trace } from "@opentelemetry/api";
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { describe, expect, test } from "vitest";
 import { loadEnv } from "./env";
-import { xaiModel } from "./scaffold-model";
+import { CHAT_TIMEOUT_MS, xaiModel } from "./scaffold-model";
 
 const spans = new InMemorySpanExporter();
 trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] }));
@@ -94,6 +94,21 @@ describe("xAI model", () => {
 		expect(dumped).not.toContain("secret-key-SENTINEL");
 		expect(dumped).not.toContain("rules-SENTINEL");
 		expect(dumped).not.toContain("key echoed");
+	});
+
+	test("keeps a scaffold chat open long enough for a reasoning model", () => {
+		expect(CHAT_TIMEOUT_MS).toBe(10 * 60 * 1000);
+	});
+
+	test("says when the model took too long", async () => {
+		const fetchImpl = ((_url: string, init?: RequestInit) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(init.signal?.reason);
+				});
+			})) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl, timeoutMs: 20 });
+		await expect(complete({ system: "rules", user: "stored page" })).rejects.toThrow("The model took too long.");
 	});
 });
 

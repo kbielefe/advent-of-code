@@ -59,7 +59,7 @@ export async function observeChat<T>(model: string, inputCharacters: number, fn:
       meter.createHistogram("gen_ai.client.operation.duration", {
         unit: "s",
         description: "Duration of scaffold chat requests",
-        advice: { explicitBucketBoundaries: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 40, 60] },
+        advice: { explicitBucketBoundaries: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 40, 60, 120, 300, 600] },
       }).record(elapsed, recorded);
       meter.createCounter("gen_ai.client.operation.count", {
         unit: "{request}",

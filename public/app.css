@@ -238,6 +238,14 @@ h1 {
 	cursor: wait;
 }
 
+.action.is-working:disabled {
+	opacity: 1;
+	color: var(--color-christmas-green);
+	background: #fff;
+	border-color: var(--color-christmas-gold);
+	cursor: wait;
+}
+
 .stored h3 {
 	margin: 0 0 0.35rem;
 	font-family: var(--font-reading);
@@ -367,6 +375,67 @@ h1 {
 
 .notice.quiet {
 	color: var(--color-muted);
+}
+
+.notice.is-working {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 0.75rem;
+	row-gap: 0.35rem;
+	position: relative;
+	min-height: 1.85rem;
+	padding-bottom: 0.55rem;
+	color: var(--color-ink);
+	container-type: inline-size;
+}
+
+.notice-clock {
+	color: var(--color-christmas-green);
+	font-variant-numeric: tabular-nums;
+	font-weight: 600;
+}
+
+.notice-rule {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	width: 2.5rem;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--color-christmas-gold);
+	animation: rule-travel 1.8s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+
+@keyframes rule-travel {
+	from {
+		transform: translateX(0);
+	}
+
+	to {
+		transform: translateX(calc(100cqi - 100%));
+	}
+}
+
+#scaffold-review > h2::after {
+	content: "";
+	display: block;
+	height: 2px;
+	margin-top: 0.4rem;
+	border-radius: 1px;
+	background: var(--color-christmas-gold);
+	transform-origin: left center;
+	animation: rule-settle 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rule-settle {
+	from {
+		transform: scaleX(0);
+	}
+
+	to {
+		transform: scaleX(1);
+	}
 }
 
 .bench-panel {
@@ -814,5 +883,14 @@ dialog input {
 	.snow,
 	.snowflake {
 		display: none;
+	}
+
+	.notice-rule {
+		width: 100%;
+		animation: none;
+	}
+
+	#scaffold-review > h2::after {
+		animation: none;
 	}
 }

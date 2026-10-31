@@ -32,8 +32,44 @@ export async function runDownload(io, prompt, target) {
 	}
 }
 
+export function formatClock(ms) {
+	const total = Math.max(0, Math.floor(ms / 1000));
+	const minutes = Math.floor(total / 60);
+	const seconds = total % 60;
+	return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+/** Show the scaffold wait. Later calls with the same notice only move the clock. */
+export function paintWait(doc, notice, label, elapsedMs) {
+	notice.dataset.hold = "scaffold";
+	notice.classList.add("is-working");
+	notice.classList.remove("quiet");
+	notice.setAttribute("aria-live", "off");
+	notice.setAttribute("aria-busy", "true");
+	let copy = notice.querySelector(".notice-copy");
+	let clock = notice.querySelector(".notice-clock");
+	if (!copy || !clock || !notice.querySelector(".notice-rule")) {
+		copy = doc.createElement("span");
+		copy.className = "notice-copy";
+		copy.setAttribute("role", "status");
+		clock = doc.createElement("span");
+		clock.className = "notice-clock";
+		clock.setAttribute("aria-hidden", "true");
+		const rule = doc.createElement("span");
+		rule.className = "notice-rule";
+		rule.setAttribute("aria-hidden", "true");
+		notice.replaceChildren(copy, clock, rule);
+	}
+	copy.textContent = label;
+	clock.textContent = formatClock(elapsedMs);
+}
+
 export async function runScaffold(io, prompt) {
-	const first = await io.scaffold();
+	const attempt = async () => {
+		prompt.onAttempt?.();
+		return io.scaffold();
+	};
+	const first = await attempt();
 	if (!needsKey(first)) return first;
 
 	prompt.open();
@@ -46,7 +82,7 @@ export async function runScaffold(io, prompt) {
 				prompt.showError(saved.message ?? "The xAI key was refused.");
 				continue;
 			}
-			return await io.scaffold();
+			return await attempt();
 		}
 	} finally {
 		prompt.close();
@@ -452,10 +488,11 @@ function scaffoldButton(doc, scaffolding) {
 	const button = doc.createElement("button");
 	button.id = "scaffold-day";
 	button.type = "button";
-	button.className = "action";
+	button.className = scaffolding ? "action is-working" : "action";
 	button.dataset.scaffold = "request";
 	button.disabled = scaffolding;
-	button.textContent = "Scaffold this day";
+	button.textContent = scaffolding ? "Scaffolding" : "Scaffold this day";
+	if (scaffolding) button.setAttribute?.("aria-busy", "true");
 	return button;
 }
 
@@ -563,6 +600,7 @@ function boot(doc) {
 	const bench = { part: 1, stubs: {}, open: {}, results: {}, running: false };
 	let review = null;
 	let scaffolding = false;
+	let waitTimer = 0;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
@@ -676,20 +714,50 @@ function boot(doc) {
 		};
 	}
 
+	function startWait(label) {
+		window.clearInterval(waitTimer);
+		const notice = doc.getElementById("notice");
+		const started = Date.now();
+		const tick = () => paintWait(doc, notice, label, Date.now() - started);
+		tick();
+		waitTimer = window.setInterval(tick, 1000);
+	}
+
+	function pauseWait() {
+		window.clearInterval(waitTimer);
+		waitTimer = 0;
+		const notice = doc.getElementById("notice");
+		notice.classList.remove("is-working");
+		notice.removeAttribute("aria-live");
+		notice.removeAttribute("aria-busy");
+		notice.textContent = "";
+		notice.dataset.hold = "scaffold";
+	}
+
+	function stopWait(text) {
+		window.clearInterval(waitTimer);
+		waitTimer = 0;
+		const notice = doc.getElementById("notice");
+		notice.classList.remove("is-working", "quiet");
+		notice.removeAttribute("aria-live");
+		notice.removeAttribute("aria-busy");
+		notice.textContent = text;
+	}
+
 	async function beginScaffold() {
 		if (busy || bench.running || !state) return;
 		busy = true;
 		scaffolding = true;
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
-		notice.classList.add("quiet");
-		notice.textContent = "Asking the model.";
 		render(doc, state, session());
 		try {
 			const result = await runScaffold(io, {
+				onAttempt() {
+					startWait("Asking the model");
+				},
 				open() {
-					notice.classList.remove("quiet");
-					notice.textContent = "";
+					pauseWait();
 					keyPrompt.open();
 				},
 				showError(message) {
@@ -704,18 +772,14 @@ function boot(doc) {
 			});
 			if (!result.ok) {
 				review = null;
-				notice.classList.remove("quiet");
-				notice.textContent =
-					result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared.");
+				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared."));
 				return;
 			}
 			review = { proposal: result.proposal, diff: result.diff };
-			notice.classList.remove("quiet");
-			notice.textContent = "";
+			stopWait("");
 		} catch (error) {
 			review = null;
-			notice.classList.remove("quiet");
-			notice.textContent = error instanceof Error ? error.message : "The scaffold was not prepared.";
+			stopWait(error instanceof Error ? error.message : "The scaffold was not prepared.");
 		} finally {
 			busy = false;
 			scaffolding = false;

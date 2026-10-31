@@ -1,5 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { createKeyPrompt, createSessionPrompt, describeResult, needsKey, needsSession, render, runDownload, runScaffold } from "../public/app.js";
+import {
+	createKeyPrompt,
+	createSessionPrompt,
+	describeResult,
+	formatClock,
+	needsKey,
+	needsSession,
+	paintWait,
+	render,
+	runDownload,
+	runScaffold,
+} from "../public/app.js";
 
 const unlocked = {
 	year: 2025,
@@ -411,6 +422,10 @@ describe("workshop page", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false });
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold this day");
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
+		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
+		expect(find(page, "scaffold-day")?.className).toBe("action is-working");
+		expect(find(page, "scaffold-day")?.disabled).toBe(true);
 
 		render(
 			page,
@@ -448,6 +463,51 @@ describe("workshop page", () => {
 		);
 		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
+	});
+
+	test("the scaffold wait shows elapsed time and does not rebuild the clock", () => {
+		expect(formatClock(0)).toBe("0:00");
+		expect(formatClock(65_000)).toBe("1:05");
+		const doc = elementDocument();
+		const notice = doc.createElement("p");
+		paintWait(doc, notice, "Asking the model", 0);
+		expect(notice.classList.contains("is-working")).toBe(true);
+		expect(notice.querySelector(".notice-copy")?.textContent).toBe("Asking the model");
+		expect(notice.querySelector(".notice-clock")?.textContent).toBe("0:00");
+		expect(notice.querySelector(".notice-clock")?.getAttribute("aria-hidden")).toBe("true");
+		const copy = notice.querySelector(".notice-copy");
+		paintWait(doc, notice, "Asking the model", 65_000);
+		expect(notice.querySelector(".notice-copy")).toBe(copy);
+		expect(notice.querySelector(".notice-clock")?.textContent).toBe("1:05");
+	});
+
+	test("a second scaffold attempt is marked before the request", async () => {
+		const attempts: string[] = [];
+		let scaffolds = 0;
+		await runScaffold(
+			{
+				async scaffold() {
+					scaffolds += 1;
+					attempts.push(`scaffold:${scaffolds}`);
+					if (scaffolds === 1) return { ok: false, reason: "no-key" };
+					return { ok: true, proposal: {}, diff: {} };
+				},
+				async saveKey() {
+					attempts.push("save");
+					return { ok: true };
+				},
+			},
+			{
+				onAttempt() {
+					attempts.push("attempt");
+				},
+				open() {},
+				showError() {},
+				entry: answers(["xai-test-key-1234567890"]),
+				close() {},
+			},
+		);
+		expect(attempts).toEqual(["attempt", "scaffold:1", "save", "attempt", "scaffold:2"]);
 	});
 
 	test("a throttled result reports the time left", () => {
@@ -602,6 +662,51 @@ function fakeDocument() {
 			return make("", tag ?? "");
 		},
 	};
+}
+
+function elementDocument() {
+	function make(tag: string) {
+		const node = {
+			tag,
+			className: "",
+			textContent: "",
+			dataset: {} as Record<string, string>,
+			attrs: {} as Record<string, string>,
+			children: [] as ReturnType<typeof make>[],
+			classList: {
+				add(...names: string[]) {
+					const current = new Set(node.className.split(/\s+/).filter(Boolean));
+					for (const name of names) current.add(name);
+					node.className = [...current].join(" ");
+				},
+				remove(...names: string[]) {
+					const drop = new Set(names);
+					node.className = node.className
+						.split(/\s+/)
+						.filter((name) => name && !drop.has(name))
+						.join(" ");
+				},
+				contains(name: string) {
+					return node.className.split(/\s+/).includes(name);
+				},
+			},
+			setAttribute(name: string, value: string) {
+				node.attrs[name] = value;
+			},
+			getAttribute(name: string) {
+				return node.attrs[name] ?? null;
+			},
+			querySelector(selector: string) {
+				const className = selector.startsWith(".") ? selector.slice(1) : "";
+				return node.children.find((child) => child.className === className) ?? null;
+			},
+			replaceChildren(...children: ReturnType<typeof make>[]) {
+				node.children = children;
+			},
+		};
+		return node;
+	}
+	return { createElement: make };
 }
 
 function find(page: ReturnType<typeof fakeDocument>, id: string): Node | undefined {

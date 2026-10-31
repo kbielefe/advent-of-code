@@ -23,11 +23,15 @@ type ChatPayload = {
   };
 };
 
+/** A grok-4.7 scaffold of a full page, including the picture, outlasts a one-minute abort. */
+export const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
+
 /** The chat model. `XAI_MODEL` overrides the default. */
 export function xaiModel(options: {
   apiKey: string;
   model?: string;
   fetch?: typeof fetch;
+  timeoutMs?: number;
 }): ModelComplete {
   const fetchImpl = options.fetch ?? fetch;
   const model = options.model ?? "grok-4.7";
@@ -48,10 +52,11 @@ export function xaiModel(options: {
               { role: "user", content: user },
             ],
           }),
-          signal: AbortSignal.timeout(60_000),
+          signal: AbortSignal.timeout(options.timeoutMs ?? CHAT_TIMEOUT_MS),
         });
       } catch (error) {
         noteChatError(span, error instanceof Error ? error.name : "Error");
+        if (timedOut(error)) throw new Error("The model took too long.");
         throw new Error("The model request failed.");
       }
       if (!response.ok) {
@@ -85,6 +90,13 @@ export function xaiModel(options: {
       }
       return content;
     });
+}
+
+function timedOut(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "TimeoutError") return true;
+  const cause = (error as { cause?: unknown }).cause;
+  return cause instanceof Error && cause.name === "TimeoutError";
 }
 
 function tokenCount(...values: unknown[]): number | undefined {
