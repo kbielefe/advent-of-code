@@ -54,11 +54,16 @@ export type ScaffoldFile = {
   edited?: boolean;
 };
 
+export type PictureMedia = "image/png" | "image/jpeg";
+
 export type Picture = {
   scope: string;
-  mediaType: "image/png";
+  mediaType: PictureMedia;
   bytes: Buffer;
 };
+
+/** A stored still has to fit. A 1k low JPEG is well under this. */
+export const PICTURE_LIMIT = 2 * 1024 * 1024;
 
 export type ScaffoldFixture = {
   scope: string;
@@ -75,7 +80,7 @@ export type ScaffoldPath = (typeof scaffoldPaths)[number];
 const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
 const HUMAN_PATH: ScaffoldPath = "Solve.hs";
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -143,7 +148,7 @@ CREATE TABLE IF NOT EXISTS scaffold_files (
 -- The scenario picture for a scaffold. It stays in this database.
 CREATE TABLE IF NOT EXISTS pictures (
   scope TEXT NOT NULL PRIMARY KEY,
-  media_type TEXT NOT NULL CHECK (media_type = 'image/png'),
+  media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg')),
   bytes BLOB NOT NULL
 ) STRICT;
 
@@ -459,17 +464,18 @@ export class Store {
 
   putPicture(scope: string, bytes: Buffer): void {
     assertScope(scope);
-    if (!isPng(bytes)) throw new Error("The picture must be a PNG.");
-    if (bytes.length > 512 * 1024) throw new Error("The picture is too large.");
+    const media = pictureMedia(bytes);
+    if (media === null) throw new Error("The picture must be an image.");
+    if (bytes.length > PICTURE_LIMIT) throw new Error("The picture is too large.");
     this.db
       .prepare(
         `INSERT INTO pictures (scope, media_type, bytes)
-         VALUES (?, 'image/png', ?)
+         VALUES (?, ?, ?)
          ON CONFLICT (scope) DO UPDATE SET
            media_type = excluded.media_type,
            bytes = excluded.bytes`,
       )
-      .run(scope, bytes);
+      .run(scope, media, bytes);
   }
 
   picture(scope: string): Picture | null {
@@ -478,10 +484,10 @@ export class Store {
       .prepare("SELECT scope, media_type, bytes FROM pictures WHERE scope = ?")
       .get(scope) as { scope: string; media_type: string; bytes: Uint8Array } | undefined;
     if (!row) return null;
-    if (row.media_type !== "image/png") throw new Error(`stored picture type ${row.media_type} is unknown`);
     const bytes = Buffer.from(row.bytes);
-    if (!isPng(bytes)) throw new Error("The stored picture is not a PNG.");
-    return { scope: row.scope, mediaType: "image/png", bytes };
+    const media = pictureMedia(bytes);
+    if (media === null || row.media_type !== media) throw new Error("The stored picture is not an image.");
+    return { scope: row.scope, mediaType: media, bytes };
   }
 
   putScaffoldFixture(fixture: ScaffoldFixture): void {
@@ -648,6 +654,11 @@ export function scaffoldScope(year: number, day: number): string {
 }
 
 function migrate(db: DatabaseSync): void {
+  migrateEdited(db);
+  migratePictureMedia(db);
+}
+
+function migrateEdited(db: DatabaseSync): void {
   const table = db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scaffold_files'")
     .get() as { name: string } | undefined;
@@ -655,6 +666,25 @@ function migrate(db: DatabaseSync): void {
   const columns = db.prepare("PRAGMA table_info(scaffold_files)").all() as { name: string }[];
   if (columns.some((column) => column.name === "edited")) return;
   db.exec("ALTER TABLE scaffold_files ADD COLUMN edited INTEGER NOT NULL DEFAULT 0");
+}
+
+/** Older pictures rows allowed only PNG. A generated still may be JPEG. */
+function migratePictureMedia(db: DatabaseSync): void {
+  const row = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pictures'")
+    .get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'image/jpeg'")) return;
+  db.exec(`
+    CREATE TABLE pictures_next (
+      scope TEXT NOT NULL PRIMARY KEY,
+      media_type TEXT NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg')),
+      bytes BLOB NOT NULL
+    ) STRICT;
+    INSERT INTO pictures_next (scope, media_type, bytes)
+      SELECT scope, media_type, bytes FROM pictures;
+    DROP TABLE pictures;
+    ALTER TABLE pictures_next RENAME TO pictures;
+  `);
 }
 
 function userVersion(db: DatabaseSync): number {
@@ -772,8 +802,11 @@ function writeScaffoldFile(
   ).run(scope, path, role, source, edited ? 1 : 0);
 }
 
-function isPng(bytes: Buffer): boolean {
-  return bytes.length >= 8 && bytes[0] === 0x89 && bytes.toString("ascii", 1, 4) === "PNG";
+/** PNG or JPEG. Anything else is not a scenario still. */
+export function pictureMedia(bytes: Buffer): PictureMedia | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes.toString("ascii", 1, 4) === "PNG") return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  return null;
 }
 
 function toScaffoldFixture(row: ScaffoldFixtureRow): ScaffoldFixture {

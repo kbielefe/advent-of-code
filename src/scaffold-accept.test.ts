@@ -6,12 +6,15 @@ import {
 	acceptScaffold,
 	diffScaffold,
 	exportSource,
+	picturePromptFrom,
 	proposalForStage,
 	proposalFromModel,
+	scaffoldPicture,
 	scaffoldRequestText,
 	scaffoldRetry,
 	type ScaffoldProposal,
 } from "./scaffold-accept";
+import type { ModelComplete } from "./scaffold-model";
 import { databaseFileName, openStore, scaffoldScope, type Store } from "./store";
 
 const PNG =
@@ -244,7 +247,8 @@ describe("scaffold accept", () => {
 		});
 		expect(proposalForStage(JSON.stringify({ fixtures: [] }), "tests").fixtures).toEqual([]);
 		expect(proposalForStage(raw, "drawing").files.map((file) => file.path)).toEqual(["Draw.js"]);
-		expect(proposalForStage(raw, "picture")).toEqual({ files: [], fixtures: [], picture: PNG });
+		expect(picturePromptFrom(JSON.stringify({ prompt: "  A quiet courtyard.  " }))).toBe("A quiet courtyard.");
+		expect(() => proposalForStage(raw, "picture")).toThrow(/returns a prompt/);
 		expect(() => proposalForStage(JSON.stringify({ files: [] }), "stubs")).toThrow(/no Parse\.hs/);
 		expect(() => proposalForStage(JSON.stringify({ files: [{ path: "Parse.hs", source: "module Parse where\n" }] }), "stubs")).toThrow(
 			/no Solve\.hs/,
@@ -252,7 +256,51 @@ describe("scaffold accept", () => {
 		expect(() => proposalForStage(JSON.stringify({ files: proposal.files.filter((file) => file.path !== "Draw.js") }), "drawing")).toThrow(
 			/no Draw\.js/,
 		);
-		expect(() => proposalForStage(JSON.stringify({ files: proposal.files }), "picture")).toThrow(/no picture/);
+		expect(() => picturePromptFrom(JSON.stringify({ files: proposal.files }))).toThrow(/no picture prompt/);
+		expect(() => picturePromptFrom(JSON.stringify({ prompt: "  " }))).toThrow(/no picture prompt/);
+	});
+
+	test("the picture stage writes a prompt and then asks for the still", async () => {
+		let seen = "";
+		const complete: ModelComplete = async ({ system }) => {
+			expect(system).toContain('Reply with `{ "prompt": "..." }`.');
+			return JSON.stringify({ prompt: "  A quiet courtyard.  " });
+		};
+		const result = await scaffoldPicture(
+			complete,
+			"puzzle",
+			new AbortController().signal,
+			() => {},
+			async ({ prompt, signal }) => {
+				expect(signal?.aborted).toBe(false);
+				seen = prompt;
+				return PNG;
+			},
+		);
+		expect(seen).toBe("A quiet courtyard.");
+		expect(result).toEqual({
+			ok: true,
+			stage: "picture",
+			proposal: { files: [], fixtures: [], picture: PNG },
+		});
+	});
+
+	test("a picture request failure stays on that stage", async () => {
+		const result = await scaffoldPicture(
+			async () => JSON.stringify({ prompt: "A quiet courtyard." }),
+			"puzzle",
+			new AbortController().signal,
+			() => {},
+			async () => {
+				throw new Error("The picture request failed (503).");
+			},
+		);
+		expect(result).toEqual({
+			ok: false,
+			stage: "picture",
+			message: "The picture request failed (503).",
+			reason: "model-error",
+		});
 	});
 
 	test("a retry puts the note and the rejected attempt ahead of the puzzle", () => {

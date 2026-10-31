@@ -482,7 +482,7 @@ function scenarioPicture(doc, picture, redo) {
 		const image = doc.createElement("img");
 		image.id = "scenario-picture";
 		image.alt = "Scenario picture";
-		image.src = `data:image/png;base64,${picture}`;
+		image.src = pictureSrc(picture);
 		block.append(image);
 	} else {
 		const image = doc.createElement("img");
@@ -503,6 +503,11 @@ function scenarioPicture(doc, picture, redo) {
 		block.append(button);
 	}
 	return block;
+}
+
+export function pictureSrc(picture) {
+	const mime = typeof picture === "string" && picture.startsWith("/9j/") ? "image/jpeg" : "image/png";
+	return `data:${mime};base64,${picture}`;
 }
 
 function pictureLabel(hasPicture, busy) {
@@ -799,7 +804,7 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 		const image = doc.createElement("img");
 		image.id = "scaffold-picture";
 		image.alt = "Scenario picture";
-		image.src = `data:image/png;base64,${review.proposal.picture}`;
+		image.src = pictureSrc(review.proposal.picture);
 		section.append(image);
 	}
 

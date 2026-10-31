@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { partArticle } from "./puzzle-html";
-import type { ModelComplete, ModelProgress } from "./scaffold-model";
+import type { ImagineImage, ModelComplete, ModelProgress } from "./scaffold-model";
 import {
+  PICTURE_LIMIT,
+  pictureMedia,
   scaffoldScope,
   type Part,
   type Store,
@@ -15,7 +17,7 @@ export type ProposalPath = (typeof PROPOSAL_PATHS)[number];
 export type ScaffoldProposal = {
   files: { path: ProposalPath; source: string }[];
   fixtures: { part: Part; name: string; input: string; expected: string }[];
-  /** Base64 PNG, without a data-URL prefix. Null when this proposal has no picture. */
+  /** Base64 PNG or JPEG, without a data-URL prefix. Null when this proposal has no picture. */
   picture: string | null;
 };
 
@@ -127,6 +129,7 @@ export function stagePrompt(stage: ScaffoldStage): string {
  * Stubs, then the fixture chat and the drawing chat together, then the picture.
  * A stub failure stops the run. A later failure is reported and the other chats still finish.
  * The picture waits until the fixture chat and the drawing chat have both settled.
+ * The picture chat writes a prompt. `imagine` then requests the still.
  * `stageSignal`, when set, aborts one chat. The parent signal still aborts every chat.
  */
 export async function scaffoldStages(
@@ -136,6 +139,7 @@ export async function scaffoldStages(
   onUpdate: (update: StageUpdate) => void,
   onStage: (result: StageResult) => void,
   stageSignal?: (stage: ScaffoldStage) => AbortSignal,
+  imagine?: ImagineImage,
 ): Promise<ScaffoldRun> {
   const forStage = (stage: ScaffoldStage) => stageSignal?.(stage) ?? signal;
   const stubs = await runStage(complete, "stubs", puzzle, signal, forStage("stubs"), onUpdate, onStage);
@@ -157,7 +161,7 @@ export async function scaffoldStages(
     if (item.value.ok) proposal = mergeProposals(proposal, item.value.proposal);
   }
 
-  const picture = await runStage(complete, "picture", puzzle, signal, forStage("picture"), onUpdate, onStage);
+  const picture = await runStage(complete, "picture", puzzle, signal, forStage("picture"), onUpdate, onStage, imagine);
   if (picture.ok) proposal = mergeProposals(proposal, picture.proposal);
   return { ok: true, proposal };
 }
@@ -202,12 +206,16 @@ export function proposalForStage(text: string, stage: ScaffoldStage): ScaffoldPr
     if (!draw) throw new Error("The scaffold has no Draw.js.");
     return { files: [draw], fixtures: [], picture: null };
   }
-  if (typeof record.picture !== "string" || record.picture.trim() === "") {
-    throw new Error("The scaffold has no picture.");
+  throw new Error("The picture stage returns a prompt.");
+}
+
+/** The still prompt from a picture chat. The image request uses this text. */
+export function picturePromptFrom(text: string): string {
+  const prompt = modelRecord(text).prompt;
+  if (typeof prompt !== "string" || prompt.trim() === "") {
+    throw new Error("The scaffold has no picture prompt.");
   }
-  const proposal = proposalFromClient({ picture: record.picture });
-  if (proposal.picture === null) throw new Error("The scaffold has no picture.");
-  return { files: [], fixtures: [], picture: proposal.picture };
+  return prompt.trim();
 }
 
 export function proposalFromClient(value: unknown): ScaffoldProposal {
@@ -230,8 +238,8 @@ export function proposalFromClient(value: unknown): ScaffoldProposal {
   }
   let picture: string | null = null;
   if (record.picture !== undefined && record.picture !== null && record.picture !== "") {
-    if (typeof record.picture !== "string") throw new Error("The picture must be a PNG.");
-    picture = pngBytes(record.picture).toString("base64");
+    if (typeof record.picture !== "string") throw new Error("The picture must be an image.");
+    picture = imageBytes(record.picture).toString("base64");
   }
   const fixturesGiven = Array.isArray(record.fixtures);
   if (files.length === 0 && !fixturesGiven && picture === null) {
@@ -300,7 +308,7 @@ export function acceptScaffold(
       for (const fixture of proposal.fixtures) {
         store.putScaffoldFixture({ scope, ...fixture });
       }
-      if (proposal.picture !== null) store.putPicture(scope, pngBytes(proposal.picture));
+      if (proposal.picture !== null) store.putPicture(scope, imageBytes(proposal.picture));
       const proposedParse = proposal.files.find((file) => file.path === "Parse.hs");
       const proposedSolve = proposal.files.find((file) => file.path === "Solve.hs");
       const parseSource = proposedParse?.source ?? store.scaffoldFile(scope, "Parse.hs")?.source ?? null;
@@ -347,14 +355,13 @@ export function solveParts(source: string): Part[] {
   return parts;
 }
 
-export function pngBytes(picture: string): Buffer {
-  const trimmed = picture.trim().replace(/^data:image\/png;base64,/i, "").replace(/\s/g, "");
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) throw new Error("The picture must be a PNG.");
+/** PNG or JPEG bytes from a base64 still. A 1k low image has to fit. */
+export function imageBytes(picture: string): Buffer {
+  const trimmed = picture.trim().replace(/^data:image\/(?:png|jpe?g);base64,/i, "").replace(/\s/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) throw new Error("The picture must be an image.");
   const bytes = Buffer.from(trimmed, "base64");
-  if (bytes.length < 8 || bytes[0] !== 0x89 || bytes.toString("ascii", 1, 4) !== "PNG") {
-    throw new Error("The picture must be a PNG.");
-  }
-  if (bytes.length > 512 * 1024) throw new Error("The picture is too large.");
+  if (pictureMedia(bytes) === null) throw new Error("The picture must be an image.");
+  if (bytes.length > PICTURE_LIMIT) throw new Error("The picture is too large.");
   return bytes;
 }
 
@@ -366,37 +373,82 @@ async function runStage(
   signal: AbortSignal,
   onUpdate: (update: StageUpdate) => void,
   onStage: (result: StageResult) => void,
+  imagine?: ImagineImage,
 ): Promise<StageResult> {
   if (parent.aborted) throw abortError();
   if (signal.aborted) return stopped(stage, onStage);
+  if (stage === "picture" && !imagine) {
+    const result: StageResult = { ok: false, stage, message: "The picture request failed.", reason: "model-error" };
+    onStage(result);
+    return result;
+  }
   let raw: string;
   try {
     raw = await complete({ system: stagePrompt(stage), user, signal }, (progress) => {
       onUpdate({ ...progress, stage });
     });
   } catch (error) {
-    if (parent.aborted) throw error instanceof Error ? error : abortError();
-    if (signal.aborted) return stopped(stage, onStage);
-    if (isAbort(error)) throw error instanceof Error ? error : abortError();
-    const message = error instanceof Error ? error.message : "The model request failed.";
-    const result: StageResult = { ok: false, stage, message, reason: "model-error" };
-    onStage(result);
-    return result;
+    return failedStage(error, stage, parent, signal, onStage, "model-error");
   }
+  if (stage === "picture") return finishPicture(raw, parent, signal, onStage, imagine);
   try {
     const proposal = proposalForStage(raw, stage);
     const result: StageResult = { ok: true, stage, proposal };
     onStage(result);
     return result;
   } catch (error) {
-    if (parent.aborted) throw error instanceof Error ? error : abortError();
-    if (signal.aborted) return stopped(stage, onStage);
-    if (isAbort(error)) throw error instanceof Error ? error : abortError();
-    const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
-    const result: StageResult = { ok: false, stage, message, reason: "unparsed" };
+    return failedStage(error, stage, parent, signal, onStage, "unparsed");
+  }
+}
+
+/** The picture chat has finished. Ask for the still, then keep those bytes. */
+async function finishPicture(
+  raw: string,
+  parent: AbortSignal,
+  signal: AbortSignal,
+  onStage: (result: StageResult) => void,
+  imagine: ImagineImage | undefined,
+): Promise<StageResult> {
+  let prompt: string;
+  try {
+    prompt = picturePromptFrom(raw);
+  } catch (error) {
+    return failedStage(error, "picture", parent, signal, onStage, "unparsed");
+  }
+  if (signal.aborted) return stopped("picture", onStage);
+  let encoded: string;
+  try {
+    encoded = await imagine!({ prompt, signal });
+  } catch (error) {
+    return failedStage(error, "picture", parent, signal, onStage, "model-error");
+  }
+  try {
+    const proposal = proposalFromClient({ picture: encoded });
+    if (proposal.picture === null) throw new Error("The picture request failed.");
+    const result: StageResult = { ok: true, stage: "picture", proposal };
     onStage(result);
     return result;
+  } catch (error) {
+    return failedStage(error, "picture", parent, signal, onStage, "model-error");
   }
+}
+
+function failedStage(
+  error: unknown,
+  stage: ScaffoldStage,
+  parent: AbortSignal,
+  signal: AbortSignal,
+  onStage: (result: StageResult) => void,
+  reason: "model-error" | "unparsed",
+): StageResult {
+  if (parent.aborted) throw error instanceof Error ? error : abortError();
+  if (signal.aborted) return stopped(stage, onStage);
+  if (isAbort(error)) throw error instanceof Error ? error : abortError();
+  const fallback = reason === "unparsed" ? "The model did not return a scaffold." : "The model request failed.";
+  const message = error instanceof Error ? error.message : fallback;
+  const result: StageResult = { ok: false, stage, message, reason };
+  onStage(result);
+  return result;
 }
 
 /** One chat the user stopped. The other stages keep going. */
@@ -406,14 +458,15 @@ function stopped(stage: ScaffoldStage, onStage: (result: StageResult) => void): 
   return result;
 }
 
-/** One picture chat. The caller stores a successful PNG. */
+/** One picture chat, then the image request. The caller stores a successful still. */
 export async function scaffoldPicture(
   complete: ModelComplete,
   puzzle: string,
   signal: AbortSignal,
   onUpdate: (update: StageUpdate) => void,
+  imagine?: ImagineImage,
 ): Promise<StageResult> {
-  return runStage(complete, "picture", puzzle, signal, signal, onUpdate, () => {});
+  return runStage(complete, "picture", puzzle, signal, signal, onUpdate, () => {}, imagine);
 }
 
 function stubContext(puzzle: string, stubs: ScaffoldProposal): string {

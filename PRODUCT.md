@@ -22,7 +22,7 @@ Success for a day is a scaffold he accepts, fixtures that pass, an official-inpu
 
 ## Positioning
 
-The model scaffolds and does not solve. It may write the title, a parser, types, answer stubs, intermediate step stubs, fixtures, a scenario picture, and an animation that calls the human's step functions. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
+The model scaffolds and does not solve. It may write the title, a parser, types, answer stubs, intermediate step stubs, fixtures, a prompt for the scenario picture, and an animation that calls the human's step functions. The app then requests that picture. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
 
 Puzzle code is Haskell, compiled with GHC's wasm backend inside a Podman image defined in this repo, and run in the browser. The runner and the visualizations are TypeScript. Local puzzle data is SQLite.
 

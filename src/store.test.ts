@@ -146,7 +146,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(7);
+        expect(version.user_version).toBe(8);
       } finally {
         db.close();
       }
@@ -322,6 +322,35 @@ describe("local store", () => {
       read(file, (store) => {
         expect(store.scaffoldFile("2025/3", "Parse.hs")).toMatchObject({ edited: true, source: "module Parse where\nhuman\n" });
         expect(store.picture("2025/3")?.bytes.equals(png)).toBe(true);
+        expect(store.picture("2025/3")?.mediaType).toBe("image/png");
+      });
+    });
+  });
+
+  test("keeps a jpeg still and upgrades a png-only picture table", () => {
+    withFile((file) => {
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 7;
+        CREATE TABLE pictures (
+          scope TEXT NOT NULL PRIMARY KEY,
+          media_type TEXT NOT NULL CHECK (media_type = 'image/png'),
+          bytes BLOB NOT NULL
+        ) STRICT;
+      `);
+      created.prepare("INSERT INTO pictures (scope, media_type, bytes) VALUES ('2025/3', 'image/png', ?)").run(png);
+      created.close();
+      write(file, (store) => {
+        expect(store.picture("2025/3")).toMatchObject({ mediaType: "image/png" });
+        expect(store.picture("2025/3")?.bytes.equals(png)).toBe(true);
+        store.putPicture("2025/3", jpeg);
+        expect(store.picture("2025/3")).toMatchObject({ mediaType: "image/jpeg" });
+        expect(store.picture("2025/3")?.bytes.equals(jpeg)).toBe(true);
       });
     });
   });

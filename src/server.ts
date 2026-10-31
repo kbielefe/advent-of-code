@@ -20,7 +20,7 @@ import {
   type ScaffoldProposal,
   type ScaffoldStage,
 } from "./scaffold-accept";
-import { xaiModel, type ModelComplete } from "./scaffold-model";
+import { xaiImagine, xaiModel, type ImagineImage, type ModelComplete } from "./scaffold-model";
 import { partArticle } from "./puzzle-html";
 import { scaffoldScope, type Part, type Store } from "./store";
 import { withSpan } from "./telemetry";
@@ -106,6 +106,10 @@ export type AppOptions = {
   model?: ModelComplete;
   /** Used when `model` is omitted and a key is stored. Built per scaffold request. */
   modelFromKey?: (apiKey: string) => ModelComplete;
+  /** Injected image request. When set, the stored xAI key is not read for the still. */
+  imagine?: ImagineImage;
+  /** Used when `imagine` is omitted and a key is stored. Built per picture request. */
+  imagineFromKey?: (apiKey: string) => ImagineImage;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -119,11 +123,12 @@ export function createApp(options: AppOptions): Server {
     (async (input: { parser: string; stub: string; binding?: "answer" | "part2" }) =>
       compileBench(input.parser, input.stub, undefined, input.binding ?? "answer"));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
+  const imagineFromKey = options.imagineFromKey ?? ((apiKey: string) => xaiImagine({ apiKey }));
   let compiling = false;
   const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, gate, liveStops).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -153,6 +158,8 @@ async function handle(
   compile: BenchCompile,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
+  imagine: ImagineImage | undefined,
+  imagineFromKey: (apiKey: string) => ImagineImage,
   gate: () => { taken: boolean; release: () => void },
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
 ): Promise<void> {
@@ -234,12 +241,12 @@ async function handle(
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req, MAX_SOURCE);
     const retry = scaffoldRetry(body);
-    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, retry, liveStops);
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey, retry, liveStops);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/picture") {
     const body = await readJson(req);
-    await servePicture(res, store, bodyDay(body), now(), model, modelFromKey);
+    await servePicture(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/stop") {
@@ -430,6 +437,8 @@ async function serveScaffold(
   now: Date,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
+  imagine: ImagineImage | undefined,
+  imagineFromKey: (apiKey: string) => ImagineImage,
   retry: ReturnType<typeof scaffoldRetry>,
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
 ): Promise<void> {
@@ -455,6 +464,7 @@ async function serveScaffold(
       sendJson(res, 200, { ok: false, reason: "no-key", message: "The xAI key is not set." });
       return;
     }
+    const pictureOf = scaffoldImagine(store, imagine, imagineFromKey);
     const part2 = store.page(when.year, when.day, 2)?.text ?? null;
     span.setAttribute("scaffold.part2", part2 !== null);
     const client = new AbortController();
@@ -489,6 +499,7 @@ async function serveScaffold(
           });
         },
         (stage) => stops.signal(stage, client.signal),
+        pictureOf,
       );
       if (!finished.ok) {
         finish(finished.reason, finished.reason === "stopped" ? undefined : finished.message);
@@ -551,6 +562,8 @@ async function servePicture(
   now: Date,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
+  imagine: ImagineImage | undefined,
+  imagineFromKey: (apiKey: string) => ImagineImage,
 ): Promise<void> {
   await withSpan("scaffold.picture", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
     const finish = (outcome: string, message?: string) => {
@@ -574,6 +587,7 @@ async function servePicture(
       sendJson(res, 200, { ok: false, reason: "no-key", message: "The xAI key is not set." });
       return;
     }
+    const pictureOf = scaffoldImagine(store, imagine, imagineFromKey);
     const part2 = store.page(when.year, when.day, 2)?.text ?? null;
     const client = new AbortController();
     const write = startScaffoldStream(res, client);
@@ -581,9 +595,15 @@ async function servePicture(
       if (!res.writableEnded) client.abort();
     });
     try {
-      const finished = await scaffoldPicture(complete, puzzleText(part1, part2), client.signal, (progress) => {
-        write("update", progress);
-      });
+      const finished = await scaffoldPicture(
+        complete,
+        puzzleText(part1, part2),
+        client.signal,
+        (progress) => {
+          write("update", progress);
+        },
+        pictureOf,
+      );
       if (!finished.ok) {
         finish(finished.reason, finished.message);
         write("result", { ok: false, message: finished.message });
@@ -613,7 +633,7 @@ async function servePicture(
   });
 }
 
-/** Store one generated PNG. Other scaffold files stay as they are. */
+/** Store one generated still. Other scaffold files stay as they are. */
 function storePicture(store: Store, year: number, day: number, picture: string | null): boolean {
   if (picture === null || picture.trim() === "") return false;
   const stored = acceptScaffold(store, year, day, { files: [], fixtures: [], picture });
@@ -656,6 +676,17 @@ function scaffoldModel(
   const apiKey = store.apiKey();
   if (apiKey === null) return undefined;
   return modelFromKey(apiKey);
+}
+
+function scaffoldImagine(
+  store: Store,
+  imagine: ImagineImage | undefined,
+  imagineFromKey: (apiKey: string) => ImagineImage,
+): ImagineImage | undefined {
+  if (imagine) return imagine;
+  const apiKey = store.apiKey();
+  if (apiKey === null) return undefined;
+  return imagineFromKey(apiKey);
 }
 
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {

@@ -24,6 +24,7 @@ import {
 	runScaffold,
 	scaffoldCount,
 	scaffoldLabel,
+	pictureSrc,
 	THINKING_LIMIT,
 } from "../public/app.js";
 
@@ -162,6 +163,9 @@ describe("workshop page", () => {
 		expect(image?.alt).toBe("Scenario picture");
 		expect(image?.src.startsWith("data:image/png;base64,")).toBe(true);
 		expect(image?.src).toBe("data:image/png;base64,abc");
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false, picture: "/9j/still" });
+		expect(find(page, "scenario-picture")?.src).toBe("data:image/jpeg;base64,/9j/still");
+		expect(pictureSrc("abc")).toBe("data:image/png;base64,abc");
 		expect(find(page, "scenario-empty")).toBeUndefined();
 		expect(find(page, "picture-redo")?.textContent).toBe("Redo");
 		expect(find(page, "picture-redo")?.disabled).toBe(false);

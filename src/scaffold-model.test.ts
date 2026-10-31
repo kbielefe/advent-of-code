@@ -6,7 +6,7 @@ import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } f
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace";
 import { describe, expect, test, vi } from "vitest";
 import { loadEnv } from "./env";
-import { CHAT_TIMEOUT_MS, STREAM_LOG_MS, chatLimits, xaiModel } from "./scaffold-model";
+import { CHAT_TIMEOUT_MS, STREAM_LOG_MS, chatLimits, xaiImagine, xaiModel } from "./scaffold-model";
 
 const spans = new InMemorySpanExporter();
 trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] }));
@@ -331,6 +331,51 @@ describe("xAI model", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("xAI image", () => {
+	test("asks for a square 1k low still and returns the image bytes", async () => {
+		spans.reset();
+		const calls: { url: string; init: RequestInit }[] = [];
+		const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+			calls.push({ url: String(url), init: init ?? {} });
+			return new Response(JSON.stringify({ data: [{ b64_json: "aW1hZ2U=", mime_type: "image/jpeg" }] }), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		}) as typeof fetch;
+		const imagine = xaiImagine({ apiKey: "secret-key-SENTINEL", fetch: fetchImpl });
+		await expect(imagine({ prompt: "A quiet courtyard." })).resolves.toBe("aW1hZ2U=");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://api.x.ai/v1/images/generations");
+		const headers = new Headers(calls[0]?.init.headers);
+		expect(headers.get("authorization")).toBe("Bearer secret-key-SENTINEL");
+		expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+			model: "grok-imagine-image-2.0",
+			prompt: "A quiet courtyard.",
+			aspect_ratio: "1:1",
+			resolution: "1k",
+			quality: "low",
+			response_format: "b64_json",
+			n: 1,
+		});
+		const span = spans.getFinishedSpans().find((item) => item.name === "workshop image grok-imagine-image-2.0");
+		expect(span?.attributes).toMatchObject({
+			"gen_ai.operation.name": "image",
+			"gen_ai.provider.name": "xai",
+			"gen_ai.request.model": "grok-imagine-image-2.0",
+			"http.response.status_code": 200,
+			"gen_ai.usage.output_characters": "aW1hZ2U=".length,
+		});
+		expect(JSON.stringify(span?.attributes)).not.toContain("secret-key-SENTINEL");
+		expect(chatMessages(span, "gen_ai.input.messages")).toEqual([{ role: "user", content: "A quiet courtyard." }]);
+	});
+
+	test("reports a failed picture request", async () => {
+		const fetchImpl = (async () => new Response("no", { status: 503 })) as typeof fetch;
+		const imagine = xaiImagine({ apiKey: "secret-key", fetch: fetchImpl });
+		await expect(imagine({ prompt: "A quiet courtyard." })).rejects.toThrow("The picture request failed (503).");
 	});
 });
 

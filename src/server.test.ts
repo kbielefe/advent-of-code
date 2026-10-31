@@ -6,13 +6,14 @@ import { describe, expect, test } from "vitest";
 import type { AdventHeaders, HttpGet, HttpResponse } from "./download";
 import { ensureAnswerWasm } from "./answer-wasm";
 import { createApp, type BenchCompile } from "./server";
-import type { ModelComplete } from "./scaffold-model";
+import type { ImagineImage, ModelComplete } from "./scaffold-model";
 import { databaseFileName, openStore, type Store } from "./store";
 
 const UNLOCK = "2025-12-03T05:00:00.000Z";
 const SESSION = "cafebabe";
 const PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const PROMPT = "A quiet courtyard.";
 
 describe("workshop server", () => {
 	test("asks for a session only when the download would be sent", async () => {
@@ -362,6 +363,7 @@ describe("workshop server", () => {
 				],
 				fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
 				picture: PNG,
+				prompt: PROMPT,
 			});
 		};
 		const http = recorder();
@@ -439,6 +441,7 @@ describe("workshop server", () => {
 				],
 				fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
 				picture: PNG,
+				prompt: PROMPT,
 			});
 		};
 		await withServer(
@@ -697,7 +700,7 @@ describe("workshop server", () => {
 			calls += 1;
 			expect(stageOf(system)).toBe("picture");
 			onProgress?.({ phase: "thinking", thinking: "A quiet scene." });
-			return JSON.stringify({ picture: PNG });
+			return JSON.stringify({ prompt: PROMPT });
 		};
 		await withServer(
 			UNLOCK,
@@ -935,7 +938,15 @@ describe("workshop server", () => {
 					],
 					fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
 					picture: PNG,
+					prompt: PROMPT,
 				});
+		};
+		const imagineFromKey = (apiKey: string): ImagineImage => {
+			seen.push(apiKey);
+			return async ({ prompt }) => {
+				expect(prompt).toBe(PROMPT);
+				return PNG;
+			};
 		};
 		await withServer(
 			UNLOCK,
@@ -944,12 +955,12 @@ describe("workshop server", () => {
 				store.setApiKey(key);
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
 				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
-				expect(seen).toEqual([key]);
+				expect(seen).toEqual([key, key]);
 				expect(asked.status).toBe(200);
 				expect(asked.body.ok).toBe(true);
 				expect(JSON.stringify(asked)).not.toContain(key);
 			},
-			{ modelFromKey },
+			{ modelFromKey, imagineFromKey },
 		);
 	});
 
@@ -1072,7 +1083,13 @@ async function withServer(
 	now: string,
 	http: HttpGet,
 	run: (ctx: { base: string; store: Store; dir: string }) => Promise<void>,
-	extras: { compile?: BenchCompile; model?: ModelComplete; modelFromKey?: (apiKey: string) => ModelComplete } = {},
+	extras: {
+		compile?: BenchCompile;
+		model?: ModelComplete;
+		modelFromKey?: (apiKey: string) => ModelComplete;
+		imagine?: ImagineImage;
+		imagineFromKey?: (apiKey: string) => ImagineImage;
+	} = {},
 ): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
 	const store = openStore(join(dir, databaseFileName));
@@ -1084,6 +1101,8 @@ async function withServer(
 		compile: extras.compile,
 		model: extras.model,
 		modelFromKey: extras.modelFromKey,
+		imagine: extras.imagine ?? (extras.imagineFromKey ? undefined : async () => PNG),
+		imagineFromKey: extras.imagineFromKey,
 	});
 	const running = await listen(server);
 	try {
@@ -1172,6 +1191,7 @@ function fullScaffold(): string {
 		],
 		fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
 		picture: PNG,
+		prompt: PROMPT,
 	});
 }
 

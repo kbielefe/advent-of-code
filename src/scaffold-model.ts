@@ -1,4 +1,4 @@
-import { SpanStatusCode, type Span } from "@opentelemetry/api";
+import { SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from "undici";
 import {
   noteChatError,
@@ -7,6 +7,7 @@ import {
   recordChatOutput,
   recordChatUsage,
   recordStreamProgress,
+  withSpan,
   type StreamLive,
 } from "./telemetry";
 
@@ -25,7 +26,17 @@ export type ModelProgress = {
 
 export type ModelComplete = (input: ModelInput, onProgress?: (progress: ModelProgress) => void) => Promise<string>;
 
+export type ImagineInput = {
+  prompt: string;
+  signal?: AbortSignal;
+};
+
+/** Ask for one still. The result is base64 image bytes, without a data-URL prefix. */
+export type ImagineImage = (input: ImagineInput) => Promise<string>;
+
 const ENDPOINT = "https://api.x.ai/v1/chat/completions";
+const IMAGE_ENDPOINT = "https://api.x.ai/v1/images/generations";
+const IMAGE_MODEL = "grok-imagine-image-2.0";
 
 type ChatDelta = {
   content?: unknown;
@@ -202,6 +213,87 @@ export function xaiModel(options: {
     });
 }
 
+/**
+ * One square 1k low still from a prompt.
+ * The bytes come back as base64 because a hosted URL expires.
+ */
+export function xaiImagine(options: {
+  apiKey: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}): ImagineImage {
+  const timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
+  return ({ prompt, signal }) =>
+    withSpan(
+      `image ${IMAGE_MODEL}`,
+      {
+        "gen_ai.operation.name": "image",
+        "gen_ai.provider.name": "xai",
+        "gen_ai.request.model": IMAGE_MODEL,
+        "server.address": "api.x.ai",
+        "server.port": 443,
+      },
+      async (span) => {
+        span.setAttribute("gen_ai.input.messages", JSON.stringify([{ role: "user", content: prompt }]));
+        const agent = options.fetch ? undefined : new Agent(chatLimits(timeoutMs));
+        const fetchImpl =
+          options.fetch ??
+          ((url: string | URL | Request, init?: RequestInit) =>
+            undiciFetch(url as string, { ...(init as UndiciRequestInit | undefined), dispatcher: agent }));
+        const idle = idleTimeout(timeoutMs);
+        try {
+          const signals = [idle.signal];
+          if (signal) signals.push(signal);
+          let response: Response;
+          try {
+            response = await fetchImpl(IMAGE_ENDPOINT, {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${options.apiKey}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                model: IMAGE_MODEL,
+                prompt,
+                aspect_ratio: "1:1",
+                resolution: "1k",
+                quality: "low",
+                response_format: "b64_json",
+                n: 1,
+              }),
+              signal: AbortSignal.any(signals),
+            });
+          } catch (error) {
+            if (isAbort(error)) throw error;
+            if (timedOut(error)) throw new Error("The model took too long.");
+            throw new Error("The picture request failed.");
+          }
+          idle.touch();
+          span.setAttribute("http.response.status_code", response.status);
+          if (!response.ok) {
+            await response.body?.cancel().catch(() => undefined);
+            throw new Error(`The picture request failed (${response.status}).`);
+          }
+          let payload: { data?: { b64_json?: unknown }[] };
+          try {
+            payload = (await response.json()) as { data?: { b64_json?: unknown }[] };
+          } catch {
+            throw new Error("The picture request failed.");
+          }
+          const encoded = payload.data?.[0]?.b64_json;
+          if (typeof encoded !== "string" || encoded.trim() === "") throw new Error("The picture request failed.");
+          const picture = encoded.trim();
+          span.setAttribute("gen_ai.usage.output_characters", picture.length);
+          return picture;
+        } finally {
+          idle.close();
+          await agent?.close().catch(() => undefined);
+        }
+      },
+      SpanKind.CLIENT,
+    );
+}
+
 type ChatRead = {
   content: string;
   responseModel?: string;
@@ -354,6 +446,10 @@ function failureOf(error: unknown): { type: string; message: string } {
   if (timedOut(error)) return { type: "TimeoutError", message: "The model took too long." };
   if (name === "AbortError") return { type: "AbortError", message: "The model request failed." };
   return { type: error instanceof Error ? error.name : "Error", message: "The model request failed." };
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && (error.name === "AbortError" || isAbort((error as { cause?: unknown }).cause));
 }
 
 function timedOut(error: unknown): boolean {

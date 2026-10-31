@@ -62,6 +62,10 @@ The grid rules above apply. The workshop calls `mount(root, { sample })` with ma
 
 Stage: picture
 
-Reply with `{ "picture": "<base64 png>" }`.
+Write one prompt for a single square photograph of this day's scenario. Do not draw puzzle prose. Do not write files. Do not return image bytes.
 
-Do not draw puzzle prose. Do not write files.
+Reply with `{ "prompt": "..." }`.
+
+The prompt is four to six sentences of prose for one photograph, in this order. Open with the subject: what it is, the form it is in, what holds or supports it, and the setting. Then the details that fill the frame: each key element by name, the material and the count, and the camera angle. Then the art direction: the color fields and two or three props, each named. Then the light: the source, its direction, how hard it is, what the highlights and shadows look like, and an exposure bright enough to read the subject. Then the color: the subject's colors and the background colors as separate fields. Then the composition: the crop, what the frame cuts off, what stays sharp, and the same camera angle in the same words. One scene. The frame is square.
+
+Describe the material you want to see. Pair a count with the object it counts. Name each object as what it is. When two objects could be confused, name the feature that makes it that one. State a texture once, on the surface it belongs to.

@@ -52,7 +52,13 @@ describe("scaffold prompt", () => {
 		const picture = stagePrompt("picture");
 		expect(picture).toContain("Stage: picture");
 		expect(picture).toContain("Do not write files.");
+		expect(picture).toContain("Do not draw puzzle prose.");
+		expect(picture).toContain("Do not return image bytes.");
+		expect(picture).toContain('Reply with `{ "prompt": "..." }`.');
+		expect(picture).toContain("The frame is square.");
+		expect(picture).toContain("Open with the subject");
 		expect(picture).not.toContain("Stage: drawing");
+		expect(picture).not.toContain("base64");
 	});
 });
 
