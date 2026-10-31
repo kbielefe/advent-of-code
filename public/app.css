@@ -292,12 +292,21 @@ h1 {
 	color: var(--color-christmas-red);
 }
 
-#scaffold-picture {
+#scaffold-picture,
+#scenario-picture {
 	display: block;
 	max-width: min(100%, 36rem);
 	margin: 0.5rem 0 1rem;
 	border: 1px solid var(--color-line);
 	border-radius: 0.75rem;
+}
+
+#scenario-empty {
+	margin: 0.2rem 0 0;
+	color: var(--color-muted);
+	font-size: var(--text-meta);
+	font-weight: 400;
+	line-height: 1.4;
 }
 
 #scaffold-fixtures {

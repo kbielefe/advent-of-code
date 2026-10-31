@@ -104,6 +104,8 @@ export function render(doc, state, session = {}) {
 		panel.append(actions);
 	}
 
+	if (!state.locked) panel.append(scenarioPicture(doc, state.picture));
+
 	if (session.review) panel.append(renderReview(doc, session.review, session.scaffolding === true));
 
 	if (!scaffold) {
@@ -230,6 +232,20 @@ export function describeResult(result) {
 	if (result.reason === "network") return result.message;
 	if (result.reason === "cached") return "";
 	return result.message ?? "";
+}
+
+function scenarioPicture(doc, picture) {
+	if (typeof picture === "string" && picture.length > 0) {
+		const image = doc.createElement("img");
+		image.id = "scenario-picture";
+		image.alt = "Scenario picture";
+		image.src = `data:image/png;base64,${picture}`;
+		return image;
+	}
+	const empty = doc.createElement("p");
+	empty.id = "scenario-empty";
+	empty.textContent = "This day has no scenario picture yet.";
+	return empty;
 }
 
 function renderBench(doc, scaffold, session) {

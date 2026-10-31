@@ -459,6 +459,22 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("the day payload includes the stored picture and null when there is none", async () => {
+		await withServer("2025-12-03T04:00:00.000Z", recorder().get, async ({ base, store }) => {
+			store.putPicture("2025/3", Buffer.from(PNG, "base64"));
+			const locked = await get(base, "/api/day?year=2025&day=3");
+			expect(locked.locked).toBe(true);
+			expect(locked.picture).toBe(PNG);
+		});
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			expect((await get(base, "/api/day?year=2025&day=3")).picture).toBeNull();
+			store.putPicture("2025/3", Buffer.from(PNG, "base64"));
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.picture).toBe(PNG);
+			expect(day.locked).toBe(false);
+		});
+	});
+
 	test("uses the dev clock for the day on screen", async () => {
 		const http = recorder();
 		await withServer("2025-12-03T04:00:00.000Z", http.get, async ({ base }) => {

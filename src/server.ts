@@ -56,6 +56,7 @@ export type DayState = {
   part1: string | null;
   part2: string | null;
   input: string | null;
+  picture: string | null;
   scaffold: ScaffoldView | null;
   canDownloadPart1: boolean;
   canDownloadPart2: boolean;
@@ -266,6 +267,7 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
   const part1 = store.page(when.year, when.day, 1)?.text ?? null;
   const part2 = store.page(when.year, when.day, 2)?.text ?? null;
   const input = store.inputs(when.year, when.day).find((row) => row.kind === "official")?.body ?? null;
+  const picture = store.picture(scaffoldScope(when.year, when.day));
   return {
     year: when.year,
     day: when.day,
@@ -275,6 +277,7 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     part1,
     part2,
     input,
+    picture: picture ? picture.bytes.toString("base64") : null,
     scaffold: scaffoldView(store, when.year, when.day),
     canDownloadPart1: !locked && part1 === null,
     canDownloadPart2: !locked && part1 !== null && part2 === null,

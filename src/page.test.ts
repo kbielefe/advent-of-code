@@ -128,6 +128,38 @@ describe("workshop page", () => {
 		}
 	});
 
+	test("an unlocked day shows the stored scenario picture", () => {
+		const page = fakeDocument();
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false, picture: "abc" });
+		const image = find(page, "scenario-picture");
+		expect(image?.tag).toBe("img");
+		expect(image?.alt).toBe("Scenario picture");
+		expect(image?.src.startsWith("data:image/png;base64,")).toBe(true);
+		expect(image?.src).toBe("data:image/png;base64,abc");
+		expect(find(page, "scenario-empty")).toBeUndefined();
+	});
+
+	test("an unlocked day without a picture says so", () => {
+		const page = fakeDocument();
+		render(page, unlocked);
+		expect(find(page, "scenario-empty")?.textContent).toBe("This day has no scenario picture yet.");
+		expect(find(page, "scenario-picture")).toBeUndefined();
+	});
+
+	test("a locked day does not show the scenario picture", () => {
+		const page = fakeDocument();
+		render(page, {
+			...unlocked,
+			locked: true,
+			canDownloadPart1: false,
+			canDownloadInput: false,
+			now: "2025-12-03T04:00:00.000Z",
+			picture: "abc",
+		});
+		expect(find(page, "scenario-picture")).toBeUndefined();
+		expect(find(page, "scenario-empty")).toBeUndefined();
+	});
+
 	test("before unlock the page has a countdown and no download", () => {
 		const page = fakeDocument();
 		render(page, {
