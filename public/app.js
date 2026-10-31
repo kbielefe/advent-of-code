@@ -7,6 +7,10 @@ export function needsSession(result) {
 	return result?.ok === false && result.reason === "no-session";
 }
 
+export function needsKey(result) {
+	return result?.ok === false && result.reason === "no-key";
+}
+
 export async function runDownload(io, prompt, target) {
 	const first = await io.download(target);
 	if (!needsSession(first)) return first;
@@ -22,6 +26,27 @@ export async function runDownload(io, prompt, target) {
 				continue;
 			}
 			return await io.download(target);
+		}
+	} finally {
+		prompt.close();
+	}
+}
+
+export async function runScaffold(io, prompt) {
+	const first = await io.scaffold();
+	if (!needsKey(first)) return first;
+
+	prompt.open();
+	try {
+		while (true) {
+			const entered = await prompt.entry();
+			if (entered === null) return { ok: false, reason: "cancelled" };
+			const saved = await io.saveKey(entered);
+			if (!saved.ok) {
+				prompt.showError(saved.message ?? "The xAI key was refused.");
+				continue;
+			}
+			return await io.scaffold();
 		}
 	} finally {
 		prompt.close();
@@ -107,6 +132,53 @@ export function createSessionPrompt(doc) {
 	const form = doc.getElementById("session-form");
 	const error = doc.getElementById("session-error");
 	const cancel = doc.getElementById("session-cancel");
+
+	cancel.addEventListener("click", () => {
+		dialog.close();
+	});
+
+	return {
+		open() {
+			input.value = "";
+			error.textContent = "";
+			dialog.showModal();
+			input.focus();
+		},
+		showError(message) {
+			error.textContent = message;
+			input.focus();
+		},
+		entry() {
+			return new Promise((resolve) => {
+				const onSubmit = (event) => {
+					event.preventDefault();
+					cleanup();
+					resolve(input.value);
+				};
+				const onClose = () => {
+					cleanup();
+					resolve(null);
+				};
+				const cleanup = () => {
+					form.removeEventListener("submit", onSubmit);
+					dialog.removeEventListener("close", onClose);
+				};
+				form.addEventListener("submit", onSubmit);
+				dialog.addEventListener("close", onClose);
+			});
+		},
+		close() {
+			if (dialog.open) dialog.close();
+		},
+	};
+}
+
+export function createKeyPrompt(doc) {
+	const dialog = doc.getElementById("key-dialog");
+	const input = doc.getElementById("key-input");
+	const form = doc.getElementById("key-form");
+	const error = doc.getElementById("key-error");
+	const cancel = doc.getElementById("key-cancel");
 
 	cancel.addEventListener("click", () => {
 		dialog.close();
@@ -467,6 +539,7 @@ function stored(doc, label, text) {
 
 function boot(doc) {
 	const prompt = createSessionPrompt(doc);
+	const keyPrompt = createKeyPrompt(doc);
 	let state = null;
 	let busy = false;
 	let ticking = 0;
@@ -566,6 +639,12 @@ function boot(doc) {
 		saveSession(sessionId) {
 			return postJson("/api/session", { sessionId });
 		},
+		scaffold() {
+			return postJson("/api/scaffold", { year: state.year, day: state.day });
+		},
+		saveKey(apiKey) {
+			return postJson("/api/xai-key", { apiKey });
+		},
 	};
 
 	function session() {
@@ -591,11 +670,27 @@ function boot(doc) {
 		notice.textContent = "Asking the model.";
 		render(doc, state, session());
 		try {
-			const result = await postJson("/api/scaffold", { year: state.year, day: state.day });
+			const result = await runScaffold(io, {
+				open() {
+					notice.classList.remove("quiet");
+					notice.textContent = "";
+					keyPrompt.open();
+				},
+				showError(message) {
+					keyPrompt.showError(message);
+				},
+				entry() {
+					return keyPrompt.entry();
+				},
+				close() {
+					keyPrompt.close();
+				},
+			});
 			if (!result.ok) {
 				review = null;
 				notice.classList.remove("quiet");
-				notice.textContent = result.message ?? "The scaffold was not prepared.";
+				notice.textContent =
+					result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared.");
 				return;
 			}
 			review = { proposal: result.proposal, diff: result.diff };

@@ -75,7 +75,7 @@ export type ScaffoldPath = (typeof scaffoldPaths)[number];
 const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
 const HUMAN_PATH: ScaffoldPath = "Solve.hs";
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -192,6 +192,12 @@ CREATE TABLE IF NOT EXISTS server_wait (
 CREATE TABLE IF NOT EXISTS session (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   session_id TEXT NOT NULL CHECK (length(session_id) > 0)
+) STRICT;
+
+-- The xAI API key. One row. The workshop asks for it. It is not returned to the browser.
+CREATE TABLE IF NOT EXISTS xai_key (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  api_key TEXT NOT NULL CHECK (length(api_key) > 0)
 ) STRICT;
 `;
 
@@ -608,6 +614,26 @@ export class Store {
       | { session_id: string }
       | undefined;
     return row?.session_id ?? null;
+  }
+
+  setApiKey(apiKey: string): void {
+    const value = apiKey.trim();
+    if (value.length === 0 || value.length > 256 || /\s/.test(value)) {
+      throw new Error("The xAI key was refused.");
+    }
+    this.db
+      .prepare(
+        `INSERT INTO xai_key (id, api_key) VALUES (1, ?)
+         ON CONFLICT (id) DO UPDATE SET api_key = excluded.api_key`,
+      )
+      .run(value);
+  }
+
+  apiKey(): string | null {
+    const row = this.db.prepare("SELECT api_key FROM xai_key WHERE id = 1").get() as
+      | { api_key: string }
+      | undefined;
+    return row?.api_key ?? null;
   }
 }
 

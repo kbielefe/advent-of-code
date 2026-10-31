@@ -146,10 +146,37 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(6);
+        expect(version.user_version).toBe(7);
       } finally {
         db.close();
       }
+    });
+  });
+
+  test("remembers the xAI key across a restart and replaces it", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        expect(store.apiKey()).toBeNull();
+        store.setApiKey("xai-first-key");
+        store.setApiKey("  xai-test-key-1234567890\n");
+      });
+      read(file, (store) => {
+        expect(store.apiKey()).toBe("xai-test-key-1234567890");
+      });
+    });
+  });
+
+  test("rejects an xAI key with spaces or a newline and stores nothing", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        for (const bad of ["", "   ", "\n", "has space", "has\nnewline", "x".repeat(257)]) {
+          expect(() => store.setApiKey(bad), bad).toThrow(/^The xAI key was refused\.$/);
+          expect(store.apiKey()).toBeNull();
+        }
+        store.setApiKey("xai-test-key-1234567890");
+        expect(() => store.setApiKey("has space")).toThrow(/^The xAI key was refused\.$/);
+        expect(store.apiKey()).toBe("xai-test-key-1234567890");
+      });
     });
   });
 

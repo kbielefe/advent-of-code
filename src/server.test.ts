@@ -194,6 +194,9 @@ describe("workshop server", () => {
 			const html = await fetch(`${base}/`).then((response) => response.text());
 			expect(html).toContain('id="run"');
 			expect(html).toContain('id="session-dialog"');
+			expect(html).toContain('id="key-dialog"');
+			expect(html).toContain('id="key-input"');
+			expect(html).toContain("Save and scaffold");
 			expect(html).toContain('type="password"');
 			expect(html).not.toContain("Download part");
 			const css = await fetch(`${base}/app.css`).then((response) => response.text());
@@ -389,6 +392,73 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("scaffolding without a stored key does not call the network", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base, store }) => {
+			store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+			expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
+				status: 200,
+				body: { ok: false, reason: "no-key", message: "The xAI key is not set." },
+			});
+			expect(http.calls).toEqual([]);
+			expect(store.apiKey()).toBeNull();
+		});
+	});
+
+	test("stores a trimmed xAI key and does not return it on the day", async () => {
+		const key = "xai-test-key-1234567890";
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			expect(await post(base, "/api/xai-key", { apiKey: "has space" })).toEqual({
+				status: 400,
+				body: { ok: false, message: "The xAI key was refused." },
+			});
+			expect(store.apiKey()).toBeNull();
+			expect(await post(base, "/api/xai-key", {})).toEqual({
+				status: 400,
+				body: { ok: false, message: "The xAI key was refused." },
+			});
+			expect(await post(base, "/api/xai-key", { apiKey: `  ${key}\n` })).toEqual({
+				status: 200,
+				body: { ok: true },
+			});
+			expect(store.apiKey()).toBe(key);
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(JSON.stringify(day)).not.toContain(key);
+		});
+	});
+
+	test("a stored key builds the model for that scaffold and stays out of the response", async () => {
+		const key = "xai-test-key-1234567890";
+		const seen: string[] = [];
+		const modelFromKey = (apiKey: string): ModelComplete => {
+			seen.push(apiKey);
+			return async () =>
+				JSON.stringify({
+					files: [
+						{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+						{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+						{ path: "Draw.js", source: "export function mount() {}\n" },
+					],
+					fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+					picture: PNG,
+				});
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.setApiKey(key);
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
+				expect(seen).toEqual([key]);
+				expect(asked.status).toBe(200);
+				expect(asked.body.ok).toBe(true);
+				expect(JSON.stringify(asked)).not.toContain(key);
+			},
+			{ modelFromKey },
+		);
+	});
+
 	test("uses the dev clock for the day on screen", async () => {
 		const http = recorder();
 		await withServer("2025-12-03T04:00:00.000Z", http.get, async ({ base }) => {
@@ -420,7 +490,7 @@ async function withServer(
 	now: string,
 	http: HttpGet,
 	run: (ctx: { base: string; store: Store; dir: string }) => Promise<void>,
-	extras: { compile?: BenchCompile; model?: ModelComplete } = {},
+	extras: { compile?: BenchCompile; model?: ModelComplete; modelFromKey?: (apiKey: string) => ModelComplete } = {},
 ): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
 	const store = openStore(join(dir, databaseFileName));
@@ -431,6 +501,7 @@ async function withServer(
 		publicDir: join(process.cwd(), "public"),
 		compile: extras.compile,
 		model: extras.model,
+		modelFromKey: extras.modelFromKey,
 	});
 	const running = await listen(server);
 	try {

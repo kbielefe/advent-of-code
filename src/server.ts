@@ -15,7 +15,7 @@ import {
   type ScaffoldDiff,
   type ScaffoldProposal,
 } from "./scaffold-accept";
-import { type ModelComplete } from "./scaffold-model";
+import { xaiModel, type ModelComplete } from "./scaffold-model";
 import { scaffoldScope, type Part, type Store } from "./store";
 
 const MAX_BODY = 4096;
@@ -79,8 +79,10 @@ export type AppOptions = {
   now?: () => Date;
   publicDir?: string;
   compile?: BenchCompile;
-  /** When omitted, scaffolding reports that the key is not set. */
+  /** Injected model. When set, the stored xAI key is not read. */
   model?: ModelComplete;
+  /** Used when `model` is omitted and a key is stored. Built per scaffold request. */
+  modelFromKey?: (apiKey: string) => ModelComplete;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -90,10 +92,11 @@ export function createApp(options: AppOptions): Server {
   const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
   const compile = options.compile ?? (async (input: { parser: string; stub: string }) => compileBench(input.parser, input.stub));
+  const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   let compiling = false;
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, gate).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, gate).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -122,6 +125,7 @@ async function handle(
   answerWasm: string,
   compile: BenchCompile,
   model: ModelComplete | undefined,
+  modelFromKey: (apiKey: string) => ModelComplete,
   gate: () => { taken: boolean; release: () => void },
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -182,7 +186,7 @@ async function handle(
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req);
-    sendJson(res, 200, await prepareScaffold(store, bodyDay(body), now(), model));
+    sendJson(res, 200, await prepareScaffold(store, bodyDay(body), now(), model, modelFromKey));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/accept") {
@@ -207,6 +211,17 @@ async function handle(
       return;
     }
     store.setSessionId(sessionId);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/xai-key") {
+    const body = await readJson(req);
+    const apiKey = field(body, "apiKey");
+    if (typeof apiKey !== "string") {
+      sendJson(res, 400, { ok: false, message: "The xAI key was refused." });
+      return;
+    }
+    store.setApiKey(apiKey);
     sendJson(res, 200, { ok: true });
     return;
   }
@@ -313,17 +328,19 @@ async function prepareScaffold(
   when: { year: number; day: number },
   now: Date,
   model: ModelComplete | undefined,
-): Promise<{ ok: false; message: string } | { ok: true; proposal: ScaffoldProposal; diff: ScaffoldDiff }> {
+  modelFromKey: (apiKey: string) => ModelComplete,
+): Promise<{ ok: false; message: string; reason?: string } | { ok: true; proposal: ScaffoldProposal; diff: ScaffoldDiff }> {
   if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
     return { ok: false, message: "This day is still locked." };
   }
   const part1 = store.page(when.year, when.day, 1)?.text ?? null;
   if (part1 === null) return { ok: false, message: "Download the page before scaffolding." };
-  if (!model) return { ok: false, message: "XAI_API_KEY is not set." };
+  const complete = scaffoldModel(store, model, modelFromKey);
+  if (!complete) return { ok: false, reason: "no-key", message: "The xAI key is not set." };
   const part2 = store.page(when.year, when.day, 2)?.text ?? null;
   let raw: string;
   try {
-    raw = await model({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
+    raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The model request failed.";
     return { ok: false, message };
@@ -336,6 +353,17 @@ async function prepareScaffold(
     return { ok: false, message };
   }
   return { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) };
+}
+
+function scaffoldModel(
+  store: Store,
+  model: ModelComplete | undefined,
+  modelFromKey: (apiKey: string) => ModelComplete,
+): ModelComplete | undefined {
+  if (model) return model;
+  const apiKey = store.apiKey();
+  if (apiKey === null) return undefined;
+  return modelFromKey(apiKey);
 }
 
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {

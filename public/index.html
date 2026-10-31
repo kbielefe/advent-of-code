@@ -55,6 +55,19 @@
 				</div>
 			</form>
 		</dialog>
+		<dialog id="key-dialog" aria-labelledby="key-title">
+			<form id="key-form">
+				<h2 id="key-title">xAI key</h2>
+				<p>Paste the xAI API key. It stays in the local database and is sent only when a scaffold needs it.</p>
+				<label for="key-input">xAI API key</label>
+				<input id="key-input" type="password" autocomplete="off" spellcheck="false" required />
+				<p id="key-error" class="session-error" role="alert"></p>
+				<div class="dialog-actions">
+					<button id="key-cancel" type="button">Cancel</button>
+					<button type="submit">Save and scaffold</button>
+				</div>
+			</form>
+		</dialog>
 		<script type="importmap">
 			{
 				"imports": {

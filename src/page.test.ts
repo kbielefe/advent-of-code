@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { createSessionPrompt, describeResult, needsSession, render, runDownload } from "../public/app.js";
+import { createKeyPrompt, createSessionPrompt, describeResult, needsKey, needsSession, render, runDownload, runScaffold } from "../public/app.js";
 
 const unlocked = {
 	year: 2025,
@@ -155,6 +155,127 @@ describe("workshop page", () => {
 		expect(stored?.textContent).toBe("<article>not html</article>");
 	});
 
+	test("a successful scaffold does not open the prompt", async () => {
+		let opened = false;
+		let scaffolds = 0;
+		const result = await runScaffold(
+			{
+				async scaffold() {
+					scaffolds += 1;
+					return { ok: true, proposal: {}, diff: {} };
+				},
+				async saveKey() {
+					throw new Error("save should not be called");
+				},
+			},
+			{
+				open() {
+					opened = true;
+				},
+				showError() {},
+				async entry() {
+					throw new Error("entry should not be called");
+				},
+				close() {},
+			},
+		);
+		expect(needsKey(result)).toBe(false);
+		expect(opened).toBe(false);
+		expect(scaffolds).toBe(1);
+		expect(result).toEqual({ ok: true, proposal: {}, diff: {} });
+	});
+
+	test("no key opens the prompt, saves it, and scaffolds again", async () => {
+		const asked: string[] = [];
+		const saved: string[] = [];
+		let scaffolds = 0;
+		const result = await runScaffold(
+			{
+				async scaffold() {
+					scaffolds += 1;
+					if (scaffolds === 1) return { ok: false, reason: "no-key", message: "The xAI key is not set." };
+					return { ok: true, proposal: { picture: "abc" }, diff: {} };
+				},
+				async saveKey(apiKey: string) {
+					saved.push(apiKey);
+					return { ok: true };
+				},
+			},
+			prompt(asked, ["xai-test-key-1234567890"]),
+		);
+		expect(result).toEqual({ ok: true, proposal: { picture: "abc" }, diff: {} });
+		expect(saved).toEqual(["xai-test-key-1234567890"]);
+		expect(scaffolds).toBe(2);
+		expect(asked).toEqual(["open", "close"]);
+	});
+
+	test("cancelling the key prompt stores nothing", async () => {
+		let scaffolds = 0;
+		let saves = 0;
+		const result = await runScaffold(
+			{
+				async scaffold() {
+					scaffolds += 1;
+					return { ok: false, reason: "no-key" };
+				},
+				async saveKey() {
+					saves += 1;
+					return { ok: true };
+				},
+			},
+			prompt([], [null]),
+		);
+		expect(result).toEqual({ ok: false, reason: "cancelled" });
+		expect(scaffolds).toBe(1);
+		expect(saves).toBe(0);
+	});
+
+	test("a refused key stays in the dialog until a valid one is saved", async () => {
+		const errors: string[] = [];
+		const saved: string[] = [];
+		const result = await runScaffold(
+			{
+				async scaffold() {
+					saved.push("scaffold");
+					if (saved.filter((item) => item === "scaffold").length === 1) return { ok: false, reason: "no-key" };
+					return { ok: true, proposal: {}, diff: {} };
+				},
+				async saveKey(apiKey: string) {
+					saved.push(`save:${apiKey}`);
+					if (apiKey === "nope") return { ok: false, message: "The xAI key was refused." };
+					return { ok: true };
+				},
+			},
+			{
+				open() {},
+				showError(message: string) {
+					errors.push(message);
+				},
+				entry: answers(["nope", "xai-test-key-1234567890"]),
+				close() {},
+			},
+		);
+		expect(result).toEqual({ ok: true, proposal: {}, diff: {} });
+		expect(errors).toEqual(["The xAI key was refused."]);
+		expect(saved).toEqual(["scaffold", "save:nope", "save:xai-test-key-1234567890", "scaffold"]);
+	});
+
+	test("the key dialog returns the key on submit and nothing on cancel", async () => {
+		const doc = keyDocument();
+		const prompt = createKeyPrompt(doc);
+		const pending = prompt.entry();
+		prompt.open();
+		expect(doc.dialog.open).toBe(true);
+		doc.input.value = "xai-test-key-1234567890";
+		doc.form.emit("submit", { preventDefault() {} });
+		await expect(pending).resolves.toBe("xai-test-key-1234567890");
+
+		const cancelled = prompt.entry();
+		doc.cancel.emit("click");
+		await expect(cancelled).resolves.toBeNull();
+		expect(doc.dialog.open).toBe(false);
+	});
+
 	test("the session dialog returns the cookie on submit and nothing on cancel", async () => {
 		const doc = sessionDocument();
 		const prompt = createSessionPrompt(doc);
@@ -305,18 +426,26 @@ describe("workshop page", () => {
 	});
 });
 
+function keyDocument() {
+	return dialogDocument("key");
+}
+
 function sessionDocument() {
+	return dialogDocument("session");
+}
+
+function dialogDocument(prefix: string) {
 	const form = listener();
 	const dialog = listener();
 	const cancel = listener();
 	const input = { value: "", focus() {} };
 	const error = { textContent: "" };
 	const elements = new Map<string, unknown>([
-		["session-dialog", dialog],
-		["session-input", input],
-		["session-form", form],
-		["session-error", error],
-		["session-cancel", cancel],
+		[`${prefix}-dialog`, dialog],
+		[`${prefix}-input`, input],
+		[`${prefix}-form`, form],
+		[`${prefix}-error`, error],
+		[`${prefix}-cancel`, cancel],
 	]);
 	Object.assign(dialog, {
 		open: false,
