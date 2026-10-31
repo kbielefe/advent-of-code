@@ -162,6 +162,11 @@ describe("workshop page", () => {
 		expect(image?.src.startsWith("data:image/png;base64,")).toBe(true);
 		expect(image?.src).toBe("data:image/png;base64,abc");
 		expect(find(page, "scenario-empty")).toBeUndefined();
+		expect(find(page, "picture-redo")?.textContent).toBe("Redo");
+		expect(find(page, "picture-redo")?.disabled).toBe(false);
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false, picture: "abc" }, { picturing: true });
+		expect(find(page, "picture-redo")?.textContent).toBe("Redoing");
+		expect(find(page, "picture-redo")?.disabled).toBe(true);
 	});
 
 	test("an unlocked day without a picture says so", () => {
@@ -169,6 +174,10 @@ describe("workshop page", () => {
 		render(page, unlocked);
 		expect(find(page, "scenario-empty")?.textContent).toBe("This day has no scenario picture yet.");
 		expect(find(page, "scenario-picture")).toBeUndefined();
+		expect(find(page, "picture-redo")).toBeUndefined();
+		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { offerPictureRedo: true });
+		expect(find(page, "scenario-empty")?.textContent).toBe("This day has no scenario picture yet.");
+		expect(find(page, "picture-redo")?.textContent).toBe("Redo");
 	});
 
 	test("a locked day does not show the scenario picture", () => {
@@ -528,7 +537,7 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
 		expect(find(page, "draw-preview-slot")).toBeUndefined();
 		expect(find(page, "scaffold-retry-help")?.textContent).toBe(
-			"Nothing is stored until you accept. You can say what should change, then try again.",
+			"Files and fixtures stay unstored until you accept. You can say what should change, then try again.",
 		);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "What should change?")).toBe(true);
 		expect(find(page, "scaffold-feedback")?.tag).toBe("textarea");

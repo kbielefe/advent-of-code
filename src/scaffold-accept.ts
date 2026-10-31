@@ -390,6 +390,16 @@ async function runStage(
   }
 }
 
+/** One picture chat. The caller stores a successful PNG. */
+export async function scaffoldPicture(
+  complete: ModelComplete,
+  puzzle: string,
+  signal: AbortSignal,
+  onUpdate: (update: StageUpdate) => void,
+): Promise<StageResult> {
+  return runStage(complete, "picture", puzzle, signal, onUpdate, () => {});
+}
+
 function stubContext(puzzle: string, stubs: ScaffoldProposal): string {
   const blocks = (["Parse.hs", "Solve.hs"] as const).flatMap((path) => {
     const file = stubs.files.find((item) => item.path === path);

@@ -12,6 +12,7 @@ import {
   proposalFromClient,
   puzzleText,
   saveSolve,
+  scaffoldPicture,
   scaffoldRequestText,
   scaffoldRetry,
   scaffoldStages,
@@ -203,6 +204,11 @@ async function handle(
     const body = await readJson(req, MAX_SOURCE);
     const retry = scaffoldRetry(body);
     await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, retry);
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/picture") {
+    const body = await readJson(req);
+    await servePicture(res, store, bodyDay(body), now(), model, modelFromKey);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/solve") {
@@ -429,6 +435,10 @@ async function serveScaffold(
             write("stage", { ok: false, stage: stage.stage, message: stage.message });
             return;
           }
+          if (stage.stage === "picture" && !storePicture(store, when.year, when.day, stage.proposal.picture)) {
+            write("stage", { ok: false, stage: "picture", message: "The picture was not stored." });
+            return;
+          }
           write("stage", {
             ok: true,
             stage: stage.stage,
@@ -464,6 +474,82 @@ async function serveScaffold(
       endStream(res);
     }
   });
+}
+
+async function servePicture(
+  res: ServerResponse,
+  store: Store,
+  when: { year: number; day: number },
+  now: Date,
+  model: ModelComplete | undefined,
+  modelFromKey: (apiKey: string) => ModelComplete,
+): Promise<void> {
+  await withSpan("scaffold.picture", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
+    const finish = (outcome: string, message?: string) => {
+      span.setAttribute("scaffold.outcome", outcome);
+      if (message) span.setStatus({ code: SpanStatusCode.ERROR, message });
+    };
+    if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
+      finish("locked");
+      sendJson(res, 200, { ok: false, message: "This day is still locked." });
+      return;
+    }
+    const part1 = store.page(when.year, when.day, 1)?.text ?? null;
+    if (part1 === null) {
+      finish("no-page");
+      sendJson(res, 200, { ok: false, message: "Download the page before scaffolding." });
+      return;
+    }
+    const complete = scaffoldModel(store, model, modelFromKey);
+    if (!complete) {
+      finish("no-key");
+      sendJson(res, 200, { ok: false, reason: "no-key", message: "The xAI key is not set." });
+      return;
+    }
+    const part2 = store.page(when.year, when.day, 2)?.text ?? null;
+    const client = new AbortController();
+    const write = startScaffoldStream(res, client);
+    res.on("close", () => {
+      if (!res.writableEnded) client.abort();
+    });
+    try {
+      const finished = await scaffoldPicture(complete, puzzleText(part1, part2), client.signal, (progress) => {
+        write("update", progress);
+      });
+      if (!finished.ok) {
+        finish(finished.reason, finished.message);
+        write("result", { ok: false, message: finished.message });
+        endStream(res);
+        return;
+      }
+      if (!storePicture(store, when.year, when.day, finished.proposal.picture)) {
+        finish("refused", "The picture was not stored.");
+        write("result", { ok: false, message: "The picture was not stored." });
+        endStream(res);
+        return;
+      }
+      finish("stored");
+      write("result", { ok: true, picture: finished.proposal.picture });
+      endStream(res);
+    } catch (error) {
+      if (client.signal.aborted || res.writableEnded) {
+        finish("client-closed");
+        endStream(res);
+        return;
+      }
+      const message = error instanceof Error ? error.message : "The model request failed.";
+      finish("model-error", message);
+      write("result", { ok: false, message });
+      endStream(res);
+    }
+  });
+}
+
+/** Store one generated PNG. Other scaffold files stay as they are. */
+function storePicture(store: Store, year: number, day: number, picture: string | null): boolean {
+  if (picture === null || picture.trim() === "") return false;
+  const stored = acceptScaffold(store, year, day, { files: [], fixtures: [], picture });
+  return stored.ok;
 }
 
 function endStream(res: ServerResponse): void {

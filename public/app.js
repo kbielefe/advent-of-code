@@ -276,6 +276,7 @@ export function render(doc, state, session = {}) {
 	if (main?.classList) {
 		main.classList.toggle("bench-open", scaffold !== null);
 		main.classList.toggle("is-scaffolding", session.scaffolding === true);
+		main.classList.toggle("is-picturing", session.picturing === true);
 	}
 
 	const panel = doc.getElementById("panel");
@@ -305,7 +306,12 @@ export function render(doc, state, session = {}) {
 		panel.append(actions);
 	}
 
-	if (!state.locked) panel.append(scenarioPicture(doc, state.picture));
+	if (!state.locked) {
+		const offer = state.part1 !== null && (Boolean(state.picture) || session.offerPictureRedo === true);
+		panel.append(
+			scenarioPicture(doc, state.picture, offer ? { busy: session.picturing === true, disabled: pictureRedoDisabled(session) } : null),
+		);
+	}
 
 	if (session.review) {
 		panel.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
@@ -442,18 +448,37 @@ export function describeResult(result) {
 	return result.message ?? "";
 }
 
-function scenarioPicture(doc, picture) {
+function pictureRedoDisabled(session) {
+	return session.picturing === true || session.scaffolding === true || session.accepting === true || session.running === true;
+}
+
+function scenarioPicture(doc, picture, redo) {
+	const block = doc.createElement("div");
+	block.className = "scenario";
 	if (typeof picture === "string" && picture.length > 0) {
 		const image = doc.createElement("img");
 		image.id = "scenario-picture";
 		image.alt = "Scenario picture";
 		image.src = `data:image/png;base64,${picture}`;
-		return image;
+		block.append(image);
+	} else {
+		const empty = doc.createElement("p");
+		empty.id = "scenario-empty";
+		empty.textContent = "This day has no scenario picture yet.";
+		block.append(empty);
 	}
-	const empty = doc.createElement("p");
-	empty.id = "scenario-empty";
-	empty.textContent = "This day has no scenario picture yet.";
-	return empty;
+	if (redo) {
+		const button = doc.createElement("button");
+		button.id = "picture-redo";
+		button.type = "button";
+		button.className = redo.busy ? "action is-working" : "action";
+		button.dataset.picture = "redo";
+		button.disabled = redo.disabled === true;
+		button.textContent = redo.busy ? "Redoing" : "Redo";
+		if (redo.busy) button.setAttribute?.("aria-busy", "true");
+		block.append(button);
+	}
+	return block;
 }
 
 function renderBench(doc, scaffold, session) {
@@ -755,7 +780,7 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 	retry.className = "scaffold-retry";
 	const help = doc.createElement("p");
 	help.id = "scaffold-retry-help";
-	help.textContent = "Nothing is stored until you accept. You can say what should change, then try again.";
+	help.textContent = "Files and fixtures stay unstored until you accept. You can say what should change, then try again.";
 	const label = doc.createElement("label");
 	label.htmlFor = "scaffold-feedback";
 	label.textContent = "What should change?";
@@ -915,8 +940,18 @@ function boot(doc) {
 	let drawingShown = "";
 	let drawingLoading = false;
 	let drawingPlay = null;
+	let picturing = false;
+	let pictureOffer = false;
+	let pictureGen = 0;
+	let pictureAbort = null;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
+		const redo = event.target.closest?.("[data-picture='redo']");
+		if (redo) {
+			if (redo.disabled || picturing || scaffolding || accepting || bench.running) return;
+			void beginPicture();
+			return;
+		}
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
 		if (scaffoldAction) {
 			if (scaffoldAction.dataset.scaffold === "accept") {
@@ -1049,6 +1084,8 @@ function boot(doc) {
 			scaffolding,
 			accepting,
 			keepNotice: true,
+			picturing,
+			offerPictureRedo: pictureOffer,
 			onDrawing: syncDrawing,
 		};
 	}
@@ -1232,6 +1269,78 @@ function boot(doc) {
 		void beginScaffold({ replace: true, payload });
 	}
 
+	async function beginPicture() {
+		if (picturing || scaffolding || accepting || bench.running || !state || state.locked || state.part1 === null) return;
+		const generation = ++pictureGen;
+		pictureAbort?.abort();
+		const controller = new AbortController();
+		pictureAbort = controller;
+		picturing = true;
+		pictureOffer = true;
+		clearThinking();
+		const notice = doc.getElementById("notice");
+		notice.dataset.hold = "scaffold";
+		render(doc, state, session());
+		try {
+			const result = await runScaffold(
+				{
+					scaffold(onUpdate, onStage) {
+						return postScaffold(
+							"/api/scaffold/picture",
+							{ year: state.year, day: state.day },
+							onUpdate,
+							onStage,
+							pictureAbort?.signal,
+						);
+					},
+					saveKey(apiKey) {
+						return postJson("/api/xai-key", { apiKey });
+					},
+				},
+				{
+					onAttempt() {
+						if (generation !== pictureGen) return;
+						startWait("Asking the model");
+					},
+					onUpdate(update) {
+						if (generation !== pictureGen) return;
+						showUpdate(update);
+					},
+					open() {
+						pauseWait();
+						keyPrompt.open();
+					},
+					showError(message) {
+						keyPrompt.showError(message);
+					},
+					entry() {
+						return keyPrompt.entry();
+					},
+					close() {
+						keyPrompt.close();
+					},
+				},
+			);
+			if (generation !== pictureGen) return;
+			if (!result.ok) {
+				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The picture was not stored."));
+				return;
+			}
+			if (typeof result.picture === "string" && result.picture !== "") state = { ...state, picture: result.picture };
+			clearThinking();
+			stopWait("");
+		} catch (error) {
+			if (generation !== pictureGen || isAbortError(error)) return;
+			stopWait(error instanceof Error ? error.message : "The picture was not stored.");
+		} finally {
+			if (generation !== pictureGen) return;
+			picturing = false;
+			if (pictureAbort === controller) pictureAbort = null;
+			if (!scaffolding) notice.dataset.hold = "";
+			paintSession();
+		}
+	}
+
 	async function beginScaffold(options) {
 		const replace = options?.replace === true;
 		if ((!replace && busy) || bench.running || accepting || !state) return;
@@ -1240,6 +1349,9 @@ function boot(doc) {
 			feedbackNote = "";
 			retryPayload = null;
 		}
+		pictureGen += 1;
+		pictureAbort?.abort();
+		picturing = false;
 		const generation = ++scaffoldGen;
 		scaffoldAbort?.abort();
 		const controller = new AbortController();
@@ -1267,6 +1379,17 @@ function boot(doc) {
 				onStage(stage) {
 					if (generation !== scaffoldGen) return;
 					collapseThinkingStage(doc, stage?.stage);
+					if (stage?.stage === "picture") {
+						pictureOffer = true;
+						if (stage.ok && typeof stage.proposal?.picture === "string" && stage.proposal.picture !== "") {
+							state = { ...state, picture: stage.proposal.picture };
+						} else if (!stage.ok && typeof stage.message === "string" && stage.message !== "") {
+							waitLabel = stage.message;
+							paintWait(doc, notice, waitLabel, Math.max(0, Date.now() - waitStarted), "");
+						}
+						paintSession();
+						return;
+					}
 					if (!stage?.ok) {
 						if (typeof stage?.message === "string" && stage.message !== "") {
 							waitLabel = stage.message;
@@ -1301,7 +1424,9 @@ function boot(doc) {
 				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared."));
 				return;
 			}
-			if (!acceptedThisRun && !accepting) review = { proposal: result.proposal, diff: result.diff };
+			if (!acceptedThisRun && !accepting) {
+				review = { proposal: { ...result.proposal, picture: null }, diff: result.diff };
+			}
 			clearThinking();
 			stopWait("");
 		} catch (error) {
@@ -1470,6 +1595,10 @@ function boot(doc) {
 			review = null;
 			feedbackNote = "";
 			retryPayload = null;
+			pictureOffer = false;
+			pictureGen += 1;
+			pictureAbort?.abort();
+			picturing = false;
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));

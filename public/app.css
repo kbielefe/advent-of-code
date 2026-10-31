@@ -331,13 +331,25 @@ h1 {
 	display: none;
 }
 
+.scenario {
+	margin: 0.5rem 0 1rem;
+}
+
 #scaffold-picture,
 #scenario-picture {
 	display: block;
 	max-width: min(100%, 36rem);
-	margin: 0.5rem 0 1rem;
+	margin: 0 0 0.65rem;
 	border: 1px solid var(--color-line);
 	border-radius: 0.75rem;
+}
+
+.scenario #scenario-empty {
+	margin: 0 0 0.65rem;
+}
+
+.scenario .action {
+	margin: 0;
 }
 
 #scenario-empty {
@@ -604,7 +616,8 @@ details.thinking-stage:not([open]) > .thinking-label {
 	display: none;
 }
 
-main.is-scaffolding .thinking-stage.is-active .thinking {
+main.is-scaffolding .thinking-stage.is-active .thinking,
+main.is-picturing .thinking-stage.is-active .thinking {
 	max-height: min(40vh, 18rem);
 }
 

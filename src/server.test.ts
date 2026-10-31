@@ -521,7 +521,7 @@ describe("workshop server", () => {
 		);
 	});
 
-	test("a retry sends the note and the rejected attempt, and writes nothing", async () => {
+	test("a retry sends the note and the rejected attempt, and stores only the picture", async () => {
 		const users = new Map<string, string>();
 		let calls = 0;
 		const previousSource = `module Parse where\n${"p".repeat(5000)}\n`;
@@ -576,7 +576,7 @@ describe("workshop server", () => {
 				expect(users.get("tests")).toContain("----- Solve.hs");
 				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
 				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
-				expect(store.picture("2025/3")).toBeNull();
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
 			},
 			{ model },
 		);
@@ -637,6 +637,43 @@ describe("workshop server", () => {
 				expect(proposal.fixtures).toEqual([]);
 				expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
 				expect(proposal.picture).toBe(PNG);
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+			},
+			{ model },
+		);
+	});
+
+	test("a picture redo stores a new png and leaves the other files", async () => {
+		let calls = 0;
+		const model: ModelComplete = async ({ system }, onProgress) => {
+			calls += 1;
+			expect(stageOf(system)).toBe("picture");
+			onProgress?.({ phase: "thinking", thinking: "A quiet scene." });
+			return JSON.stringify({ picture: PNG });
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				expect(await post(base, "/api/scaffold/picture", { year: 2025, day: 3 })).toEqual({
+					status: 200,
+					body: { ok: false, message: "Download the page before scaffolding." },
+				});
+				expect(calls).toBe(0);
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				store.putScaffoldFile({
+					scope: "2025/3",
+					path: "Parse.hs",
+					role: "generated",
+					source: "module Parse where\nparse = Input\n",
+				});
+				const asked = await post(base, "/api/scaffold/picture", { year: 2025, day: 3 });
+				expect(asked).toEqual({ status: 200, body: { ok: true, picture: PNG } });
+				expect(calls).toBe(1);
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFile("2025/3", "Solve.hs")).toBeNull();
 			},
 			{ model },
 		);
