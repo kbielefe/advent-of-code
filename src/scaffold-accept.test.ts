@@ -8,6 +8,8 @@ import {
 	exportSource,
 	proposalForStage,
 	proposalFromModel,
+	scaffoldRequestText,
+	scaffoldRetry,
 	type ScaffoldProposal,
 } from "./scaffold-accept";
 import { databaseFileName, openStore, scaffoldScope, type Store } from "./store";
@@ -251,6 +253,40 @@ describe("scaffold accept", () => {
 			/no Draw\.js/,
 		);
 		expect(() => proposalForStage(JSON.stringify({ files: proposal.files }), "picture")).toThrow(/no picture/);
+	});
+
+	test("a retry puts the note and the rejected attempt ahead of the puzzle", () => {
+		const puzzle = "part one";
+		expect(scaffoldRequestText(puzzle, "  ", null)).toBe(puzzle);
+		expect(scaffoldRequestText(puzzle, "", { files: [], fixtures: [] })).toBe(puzzle);
+		const asked = scaffoldRequestText(puzzle, " Name the parser. ", {
+			files: [{ path: "Parse.hs", source: "module Parse where\n" }],
+			fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+		});
+		expect(asked).toContain("The previous attempt was not accepted.");
+		expect(asked).toContain("What should change:\nName the parser.");
+		expect(asked).toContain("----- Parse.hs\nmodule Parse where");
+		expect(asked).toContain("part: 1");
+		expect(asked).toContain("name: example");
+		expect(asked).toContain("expected: 0");
+		expect(asked.endsWith("The puzzle follows.\n\npart one")).toBe(true);
+		expect(asked).not.toContain(PNG);
+
+		expect(scaffoldRetry({ feedback: "  note  " })).toEqual({ feedback: "note", previous: null });
+		expect(scaffoldRetry({ feedback: "note", previous: { picture: PNG } })).toEqual({ feedback: "note", previous: null });
+		expect(
+			scaffoldRetry({
+				previous: {
+					picture: PNG,
+					files: [{ path: "Parse.hs", source: "module Parse where\n" }],
+				},
+			}).previous?.files.map((file) => file.path),
+		).toEqual(["Parse.hs"]);
+		expect(() => scaffoldRetry({ feedback: 1 })).toThrow(/Feedback must be text/);
+		expect(() => scaffoldRetry({ feedback: "x".repeat(4001) })).toThrow(/too long/);
+		expect(() => scaffoldRetry({ previous: { files: [{ path: "Export.hs", source: "module Export where\n" }] } })).toThrow(
+			/Export\.hs/,
+		);
 	});
 
 	test("rejects a model file the app writes itself", () => {

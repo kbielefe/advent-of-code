@@ -279,7 +279,9 @@ export function render(doc, state, session = {}) {
 
 	if (!state.locked) panel.append(scenarioPicture(doc, state.picture));
 
-	if (session.review) panel.append(renderReview(doc, session.review, session.accepting === true));
+	if (session.review) {
+		panel.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
+	}
 
 	if (!scaffold) {
 		if (!state.locked && session.scaffolding !== true) {
@@ -638,7 +640,7 @@ function scaffoldButton(doc, scaffolding) {
 	return button;
 }
 
-function renderReview(doc, review, acceptDisabled) {
+function renderReview(doc, review, acceptDisabled, feedback = "") {
 	const section = doc.createElement("section");
 	section.id = "scaffold-review";
 	const heading = doc.createElement("h2");
@@ -710,6 +712,30 @@ function renderReview(doc, review, acceptDisabled) {
 	accept.disabled = acceptDisabled === true;
 	accept.textContent = "Accept";
 	section.append(accept);
+
+	const retry = doc.createElement("div");
+	retry.className = "scaffold-retry";
+	const help = doc.createElement("p");
+	help.id = "scaffold-retry-help";
+	help.textContent = "Nothing is stored until you accept. You can say what should change, then try again.";
+	const label = doc.createElement("label");
+	label.htmlFor = "scaffold-feedback";
+	label.textContent = "What should change?";
+	const note = doc.createElement("textarea");
+	note.id = "scaffold-feedback";
+	note.value = typeof feedback === "string" ? feedback : "";
+	note.maxLength = 4000;
+	note.disabled = acceptDisabled === true;
+	note.setAttribute?.("aria-describedby", "scaffold-retry-help");
+	const again = doc.createElement("button");
+	again.id = "scaffold-retry";
+	again.type = "button";
+	again.className = "action";
+	again.dataset.scaffold = "retry";
+	again.disabled = acceptDisabled === true;
+	again.textContent = "Try again";
+	retry.append(help, label, note, again);
+	section.append(retry);
 	return section;
 }
 
@@ -761,6 +787,10 @@ function boot(doc) {
 	let thinkingActive = "";
 	let thinkingGen = 0;
 	let thinkingQueued = false;
+	let feedbackNote = "";
+	let retryPayload = null;
+	let scaffoldGen = 0;
+	let scaffoldAbort = null;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
@@ -768,6 +798,11 @@ function boot(doc) {
 			if (scaffoldAction.dataset.scaffold === "accept") {
 				if (scaffoldAction.disabled || accepting || bench.running) return;
 				void beginAccept();
+				return;
+			}
+			if (scaffoldAction.dataset.scaffold === "retry") {
+				if (scaffoldAction.disabled || accepting || bench.running) return;
+				beginRetry();
 				return;
 			}
 			if (scaffoldAction.disabled || busy || bench.running || accepting) return;
@@ -804,6 +839,10 @@ function boot(doc) {
 	});
 
 	doc.getElementById("panel").addEventListener("input", (event) => {
+		if (event.target?.id === "scaffold-feedback") {
+			feedbackNote = event.target.value;
+			return;
+		}
 		if (event.target?.id !== "stub" || bench.running) return;
 		if (typeof state?.scaffold?.solve === "string") bench.solve = event.target.value;
 		else bench.stubs[bench.part] = event.target.value;
@@ -860,7 +899,13 @@ function boot(doc) {
 			return postJson("/api/session", { sessionId });
 		},
 		scaffold(onUpdate, onStage) {
-			return postScaffold("/api/scaffold", { year: state.year, day: state.day }, onUpdate, onStage);
+			return postScaffold(
+				"/api/scaffold",
+				{ year: state.year, day: state.day, ...(retryPayload ?? {}) },
+				onUpdate,
+				onStage,
+				scaffoldAbort?.signal,
+			);
 		},
 		saveKey(apiKey) {
 			return postJson("/api/xai-key", { apiKey });
@@ -876,6 +921,7 @@ function boot(doc) {
 			open: bench.open,
 			results: bench.results,
 			review,
+			feedback: feedbackNote,
 			scaffolding,
 			accepting,
 			keepNotice: true,
@@ -949,32 +995,79 @@ function boot(doc) {
 
 	function paintSession() {
 		const stub = doc.getElementById("stub");
-		const focused = doc.activeElement === stub;
+		const feedback = doc.getElementById("scaffold-feedback");
+		const stubFocused = doc.activeElement === stub;
+		const feedbackFocused = doc.activeElement === feedback;
 		const start = stub?.selectionStart;
 		const end = stub?.selectionEnd;
 		const scrollTop = stub?.scrollTop;
+		const feedbackStart = feedback?.selectionStart;
+		const feedbackEnd = feedback?.selectionEnd;
+		if (feedback && typeof feedback.value === "string") feedbackNote = feedback.value;
 		render(doc, state, session());
 		const again = doc.getElementById("stub");
-		if (!again) return;
-		if (typeof scrollTop === "number") {
-			again.scrollTop = scrollTop;
-			const highlight = doc.getElementById("stub-highlight");
-			if (highlight) highlight.scrollTop = scrollTop;
+		if (again) {
+			if (typeof scrollTop === "number") {
+				again.scrollTop = scrollTop;
+				const highlight = doc.getElementById("stub-highlight");
+				if (highlight) highlight.scrollTop = scrollTop;
+			}
+			if (stubFocused) {
+				again.focus();
+				if (typeof start === "number" && typeof end === "number") {
+					again.selectionStart = start;
+					again.selectionEnd = end;
+				}
+			}
 		}
-		if (!focused) return;
-		again.focus();
-		if (typeof start === "number" && typeof end === "number") {
-			again.selectionStart = start;
-			again.selectionEnd = end;
+		const note = doc.getElementById("scaffold-feedback");
+		if (!note || !feedbackFocused) return;
+		note.focus();
+		if (typeof feedbackStart === "number" && typeof feedbackEnd === "number") {
+			note.selectionStart = feedbackStart;
+			note.selectionEnd = feedbackEnd;
 		}
 	}
 
-	async function beginScaffold() {
-		if (busy || bench.running || accepting || !state) return;
+	function beginRetry() {
+		if (accepting || bench.running || !state) return;
+		const proposal = review?.proposal;
+		const files = (proposal?.files ?? [])
+			.filter((file) => typeof file?.source === "string" && file.source !== "")
+			.map((file) => ({ path: file.path, source: file.source }));
+		const fixtures = (proposal?.fixtures ?? [])
+			.filter((fixture) => typeof fixture?.name === "string")
+			.map((fixture) => ({
+				part: fixture.part,
+				name: fixture.name,
+				input: fixture.input,
+				expected: fixture.expected,
+			}));
+		const payload = {};
+		const note = feedbackNote.trim();
+		if (note !== "") payload.feedback = note;
+		if (files.length > 0 || fixtures.length > 0) payload.previous = { files, fixtures };
+		void beginScaffold({ replace: true, payload });
+	}
+
+	async function beginScaffold(options) {
+		const replace = options?.replace === true;
+		if ((!replace && busy) || bench.running || accepting || !state) return;
+		if (replace) retryPayload = options.payload ?? {};
+		else {
+			feedbackNote = "";
+			retryPayload = null;
+		}
+		const generation = ++scaffoldGen;
+		scaffoldAbort?.abort();
+		const controller = new AbortController();
+		scaffoldAbort = controller;
+		const heldReview = replace ? review : null;
 		busy = true;
 		scaffolding = true;
 		acceptedThisRun = false;
 		pendingStages = null;
+		review = null;
 		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
@@ -982,12 +1075,15 @@ function boot(doc) {
 		try {
 			const result = await runScaffold(io, {
 				onAttempt() {
+					if (generation !== scaffoldGen) return;
 					startWait("Asking the model");
 				},
 				onUpdate(update) {
+					if (generation !== scaffoldGen) return;
 					showUpdate(update);
 				},
 				onStage(stage) {
+					if (generation !== scaffoldGen) return;
 					if (!stage?.ok) {
 						if (typeof stage?.message === "string" && stage.message !== "") {
 							waitLabel = stage.message;
@@ -1016,8 +1112,9 @@ function boot(doc) {
 					keyPrompt.close();
 				},
 			});
+			if (generation !== scaffoldGen) return;
 			if (!result.ok) {
-				if (!review) review = null;
+				if (!review) review = heldReview;
 				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared."));
 				return;
 			}
@@ -1025,11 +1122,14 @@ function boot(doc) {
 			clearThinking();
 			stopWait("");
 		} catch (error) {
-			if (!review) review = null;
+			if (generation !== scaffoldGen || isAbortError(error)) return;
+			if (!review) review = heldReview;
 			stopWait(error instanceof Error ? error.message : "The scaffold was not prepared.");
 		} finally {
+			if (generation !== scaffoldGen) return;
 			busy = false;
 			scaffolding = false;
+			if (scaffoldAbort === controller) scaffoldAbort = null;
 			if (!review) notice.dataset.hold = "";
 			paintSession();
 		}
@@ -1185,6 +1285,8 @@ function boot(doc) {
 		state = next;
 		if (changed) {
 			review = null;
+			feedbackNote = "";
+			retryPayload = null;
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));
@@ -1269,13 +1371,18 @@ function wasmBytes(base64) {
 	return bytes;
 }
 
-async function postScaffold(url, body, onUpdate, onStage) {
+async function postScaffold(url, body, onUpdate, onStage, signal) {
 	const response = await fetch(url, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
+		signal,
 	});
 	return readScaffoldResponse(response, onUpdate, onStage);
+}
+
+function isAbortError(error) {
+	return error instanceof Error && error.name === "AbortError";
 }
 
 /** Fold a later stage into the review on screen. Files merge by path. Empty fixtures leave the ones already shown. */

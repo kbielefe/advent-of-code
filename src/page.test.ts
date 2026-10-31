@@ -521,6 +521,14 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
 		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
+		expect(find(page, "scaffold-retry-help")?.textContent).toBe(
+			"Nothing is stored until you accept. You can say what should change, then try again.",
+		);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "What should change?")).toBe(true);
+		expect(find(page, "scaffold-feedback")?.tag).toBe("textarea");
+		expect(find(page, "scaffold-feedback")?.disabled).toBe(false);
+		expect(find(page, "scaffold-retry")?.textContent).toBe("Try again");
+		expect(find(page, "scaffold-retry")?.disabled).toBe(false);
 
 		render(
 			page,
@@ -536,7 +544,25 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
 		expect(find(page, "scaffold-day")?.disabled).toBe(true);
 		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
+		expect(find(page, "scaffold-retry")?.disabled).toBe(false);
 		expect(find(page, "diff-Parse.hs")).toBeDefined();
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
+			{
+				accepting: true,
+				feedback: "Name the parser.",
+				review: {
+					proposal: { files: [], fixtures: [], picture: null },
+					diff: { refusal: null, fixtures: [], files: [] },
+				},
+			},
+		);
+		expect(find(page, "scaffold-accept")?.disabled).toBe(true);
+		expect(find(page, "scaffold-retry")?.disabled).toBe(true);
+		expect(find(page, "scaffold-feedback")?.disabled).toBe(true);
+		expect(find(page, "scaffold-feedback")?.value).toBe("Name the parser.");
 	});
 
 	test("a scaffold stream shows thinking before the result", async () => {

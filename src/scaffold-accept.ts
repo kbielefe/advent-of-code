@@ -57,6 +57,60 @@ export function puzzleText(part1: string, part2: string | null): string {
   return `${first}\n\n${partArticle(part2, 2) ?? part2}`;
 }
 
+const FEEDBACK_LIMIT = 4000;
+
+export type PreviousAttempt = {
+  files: ScaffoldProposal["files"];
+  fixtures: ScaffoldProposal["fixtures"];
+};
+
+/**
+ * The model sees the puzzle alone unless this attempt was sent back.
+ * Feedback and the rejected files and fixtures go ahead of the puzzle. The picture does not.
+ */
+export function scaffoldRequestText(puzzle: string, feedback: string, previous: PreviousAttempt | null): string {
+  const note = feedback.trim();
+  const files = previous?.files ?? [];
+  const fixtures = previous?.fixtures ?? [];
+  if (note === "" && files.length === 0 && fixtures.length === 0) return puzzle;
+  const blocks = ["The previous attempt was not accepted."];
+  if (note !== "") blocks.push(`What should change:\n${note}`);
+  if (files.length > 0 || fixtures.length > 0) {
+    const pieces = [
+      ...files.map((file) => `----- ${file.path}\n${file.source}`),
+      ...fixtures.map(
+        (fixture) =>
+          `----- fixture\npart: ${fixture.part}\nname: ${fixture.name}\ninput:\n${fixture.input}\nexpected: ${fixture.expected}`,
+      ),
+    ];
+    blocks.push(`Previous attempt:\n${pieces.join("\n\n")}`);
+  }
+  blocks.push("The puzzle follows.");
+  blocks.push(puzzle);
+  return blocks.join("\n\n");
+}
+
+/** Feedback and the rejected attempt from a scaffold retry. A picture on that attempt is dropped. */
+export function scaffoldRetry(body: unknown): { feedback: string; previous: PreviousAttempt | null } {
+  if (typeof body !== "object" || body === null) return { feedback: "", previous: null };
+  const record = body as Record<string, unknown>;
+  if (record.feedback !== undefined && typeof record.feedback !== "string") throw new Error("Feedback must be text.");
+  const feedback = typeof record.feedback === "string" ? record.feedback.trim() : "";
+  if (feedback.length > FEEDBACK_LIMIT) throw new Error("The feedback is too long.");
+  const raw = record.previous;
+  if (raw === undefined || raw === null) return { feedback, previous: null };
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("The previous attempt is not a scaffold.");
+  const attempt = { ...(raw as Record<string, unknown>) };
+  delete attempt.picture;
+  if (attempt.files !== undefined && !Array.isArray(attempt.files)) throw new Error("The scaffold has no files.");
+  if (attempt.fixtures !== undefined && !Array.isArray(attempt.fixtures)) throw new Error("The scaffold has no fixtures.");
+  const files = Array.isArray(attempt.files) ? attempt.files : [];
+  const fixtures = Array.isArray(attempt.fixtures) ? attempt.fixtures : [];
+  if (files.length === 0 && fixtures.length === 0) return { feedback, previous: null };
+  const proposal = proposalFromClient({ files, fixtures });
+  return { feedback, previous: { files: proposal.files, fixtures: proposal.fixtures } };
+}
+
 /** The shared instructions plus the one stage this chat is writing. */
 export function stagePrompt(stage: ScaffoldStage): string {
   const heading = `## Stage: ${stage}`;

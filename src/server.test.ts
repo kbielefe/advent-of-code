@@ -521,6 +521,67 @@ describe("workshop server", () => {
 		);
 	});
 
+	test("a retry sends the note and the rejected attempt, and writes nothing", async () => {
+		const users = new Map<string, string>();
+		let calls = 0;
+		const previousSource = `module Parse where\n${"p".repeat(5000)}\n`;
+		const model: ModelComplete = async ({ system, user }) => {
+			calls += 1;
+			users.set(stageOf(system), user);
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3, feedback: 1 })).toEqual({
+					status: 400,
+					body: { ok: false, message: "Feedback must be text." },
+				});
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3, feedback: "x".repeat(4001) })).toEqual({
+					status: 400,
+					body: { ok: false, message: "The feedback is too long." },
+				});
+				expect(
+					await post(base, "/api/scaffold", {
+						year: 2025,
+						day: 3,
+						previous: { files: [{ path: "Export.hs", source: "module Export where\n" }] },
+					}),
+				).toEqual({ status: 400, body: { ok: false, message: "The app writes Export.hs." } });
+				expect(calls).toBe(0);
+
+				const asked = await post(base, "/api/scaffold", {
+					year: 2025,
+					day: 3,
+					feedback: " Use the example. ",
+					previous: {
+						picture: PNG,
+						files: [{ path: "Parse.hs", source: previousSource }],
+						fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+					},
+				});
+				expect(asked.status).toBe(200);
+				expect(asked.body.ok).toBe(true);
+				expect(calls).toBe(4);
+				const retried = users.get("picture") ?? "";
+				expect(retried).toContain("What should change:\nUse the example.");
+				expect(retried).toContain(previousSource);
+				expect(retried).toContain("name: example");
+				expect(retried).toContain("The puzzle follows.\n\nstored-part-one");
+				expect(retried).not.toContain(PNG);
+				expect(users.get("stubs")).toBe(retried);
+				expect(users.get("tests")).toContain(previousSource);
+				expect(users.get("tests")).toContain("----- Solve.hs");
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+				expect(store.picture("2025/3")).toBeNull();
+			},
+			{ model },
+		);
+	});
+
 	test("a stub failure skips the later scaffold chats", async () => {
 		const order: string[] = [];
 		const model: ModelComplete = async ({ system }) => {

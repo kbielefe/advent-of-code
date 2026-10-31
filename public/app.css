@@ -332,6 +332,55 @@ h1 {
 	padding-left: 1.2rem;
 }
 
+.scaffold-retry {
+	display: grid;
+	gap: 0.45rem;
+	max-width: 40rem;
+	margin-top: 0.85rem;
+}
+
+.scaffold-retry p {
+	max-width: 62ch;
+	margin: 0;
+	color: var(--color-ink);
+	font-size: var(--text-body);
+	line-height: var(--leading-body);
+}
+
+.scaffold-retry label {
+	font-family: var(--font-reading);
+	font-size: var(--text-label);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	line-height: 1.3;
+	color: var(--color-ink);
+}
+
+#scaffold-feedback {
+	width: 100%;
+	min-height: 4.5rem;
+	margin: 0;
+	padding: 0.55rem 0.7rem;
+	border: 2px solid var(--color-line);
+	border-radius: 0.7rem;
+	background: #fff;
+	color: var(--color-ink);
+	caret-color: var(--color-christmas-red);
+	font-family: var(--font-reading);
+	font-size: var(--text-body);
+	font-weight: 400;
+	line-height: var(--leading-body);
+	resize: vertical;
+}
+
+#scaffold-feedback:disabled {
+	opacity: 0.55;
+}
+
+.scaffold-retry .action {
+	justify-self: start;
+}
+
 .part-html {
 	margin: 0.35rem 0 0.65rem;
 	padding: 0.9rem 1rem;

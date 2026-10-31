@@ -12,6 +12,8 @@ import {
   proposalFromClient,
   puzzleText,
   saveSolve,
+  scaffoldRequestText,
+  scaffoldRetry,
   scaffoldStages,
   solveParts,
   type ScaffoldProposal,
@@ -196,8 +198,9 @@ async function handle(
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
-    const body = await readJson(req);
-    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey);
+    const body = await readJson(req, MAX_SOURCE);
+    const retry = scaffoldRetry(body);
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, retry);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/solve") {
@@ -379,6 +382,7 @@ async function serveScaffold(
   now: Date,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
+  retry: ReturnType<typeof scaffoldRetry>,
 ): Promise<void> {
   await withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
     const finish = (outcome: string, message?: string) => {
@@ -413,7 +417,7 @@ async function serveScaffold(
     try {
       const finished = await scaffoldStages(
         complete,
-        puzzleText(part1, part2),
+        scaffoldRequestText(puzzleText(part1, part2), retry.feedback, retry.previous),
         client.signal,
         (progress) => {
           write("update", progress);
