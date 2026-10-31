@@ -40,18 +40,65 @@ type ChatChunk = {
 };
 
 /**
- * A grok-4.7 scaffold of a full page, including the picture, outlasts a one-minute abort.
- * Undici's own headers timeout is 300s and closes a chat that stays silent until the completion is done.
- * Streaming sends headers at once. These limits match the abort so a quiet stretch is not cut off at 300s.
+ * How long a scaffold chat may go without a byte. A chunk, or the response headers, starts the window over.
+ * There is no total limit. Undici's own headers timeout is 300s and its body timeout is the gap between chunks.
+ * These limits use the same window so a quiet stretch is not cut off at 300s.
  */
 export const CHAT_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** How often a live scaffold logs its phase and counts. */
 export const STREAM_LOG_MS = 15_000;
 
-/** Undici limits for one scaffold chat. Both match the abort so the 300s default is not the one that fires. */
+/**
+ * Undici limits for one scaffold chat.
+ * `headersTimeout` is the wait for the first headers. `bodyTimeout` resets on each body chunk.
+ * Both match the idle window so the 300s default is not the one that fires.
+ */
 export function chatLimits(timeoutMs: number): { headersTimeout: number; bodyTimeout: number; connectTimeout: number } {
   return { headersTimeout: timeoutMs, bodyTimeout: timeoutMs, connectTimeout: 30_000 };
+}
+
+/** Aborts after `timeoutMs` with no call to `touch`. Each `touch` starts that window over. */
+export function idleTimeout(timeoutMs: number): { signal: AbortSignal; touch: () => void; close: () => void } {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+    }, timeoutMs);
+  };
+  arm();
+  return {
+    signal: controller.signal,
+    touch() {
+      if (controller.signal.aborted) return;
+      arm();
+    },
+    close() {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    },
+  };
+}
+
+/** Resolves with `work`, or rejects with the abort reason once `signal` aborts. */
+function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 /** The chat model. `XAI_MODEL` overrides the default. */
@@ -74,8 +121,9 @@ export function xaiModel(options: {
         undiciFetch(url as string, { ...(init as UndiciRequestInit | undefined), dispatcher: agent }));
       const pulse = setInterval(() => recordStreamProgress(span, model, live), options.logIntervalMs ?? STREAM_LOG_MS);
       pulse.unref?.();
+      const idle = idleTimeout(timeoutMs);
       try {
-        const signals = [AbortSignal.timeout(timeoutMs)];
+        const signals = [idle.signal];
         if (signal) signals.push(signal);
         let response: Response;
         try {
@@ -101,6 +149,7 @@ export function xaiModel(options: {
           noteChatError(span, failure.type);
           throw new Error(failure.message);
         }
+        idle.touch();
         live.headersMs = Math.round(performance.now() - started);
         live.phase = "connected";
         span.setAttribute("scaffold.stream.headers_ms", live.headersMs);
@@ -113,7 +162,7 @@ export function xaiModel(options: {
           throw new Error(`The model request failed (${response.status}).`);
         }
         onProgress?.({ phase: "connected" });
-        const read = await readChatBody(response, span, live, started, onProgress);
+        const read = await readChatBody(response, span, live, started, idle.signal, idle.touch, onProgress);
         const content = read.content;
         recordChatUsage(span, {
           model,
@@ -136,6 +185,7 @@ export function xaiModel(options: {
         }
         return content;
       } finally {
+        idle.close();
         clearInterval(pulse);
         recordStreamProgress(span, model, live);
         await agent?.close().catch(() => undefined);
@@ -156,16 +206,20 @@ async function readChatBody(
   span: Span,
   live: StreamLive,
   started: number,
+  signal: AbortSignal,
+  touch: () => void,
   onProgress?: (progress: ModelProgress) => void,
 ): Promise<ChatRead> {
   const type = response.headers.get("content-type") ?? "";
   if (type.includes("application/json")) {
     let payload: ChatChunk;
     try {
-      payload = (await response.json()) as ChatChunk;
+      payload = await untilAbort(response.json() as Promise<ChatChunk>, signal);
+      touch();
     } catch (error) {
-      noteChatError(span, error instanceof Error ? error.name : "Error");
-      throw new Error("The model request failed.");
+      const failure = failureOf(error);
+      noteChatError(span, failure.type);
+      throw new Error(failure.message);
     }
     return applyChunk(payload, span, live, started, onProgress, { content: "" });
   }
@@ -190,14 +244,16 @@ async function readChatBody(
   };
   try {
     while (true) {
-      const next = await reader.read();
+      const next = await untilAbort(reader.read(), signal);
       if (next.done) break;
+      touch();
       buffer += decoder.decode(next.value, { stream: true });
       buffer = takeSse(buffer, take);
     }
     buffer += decoder.decode();
     if (buffer.trim() !== "") takeSse(`${buffer}\n\n`, take);
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     if (error instanceof Error && error.message === "The model request failed.") throw error;
     const failure = failureOf(error);
     noteChatError(span, failure.type);

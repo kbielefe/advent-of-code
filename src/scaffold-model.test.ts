@@ -236,6 +236,74 @@ describe("xAI model", () => {
 		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl, timeoutMs: 20 });
 		await expect(complete({ system: "rules", user: "stored page" })).rejects.toThrow("The model took too long.");
 	});
+
+	test("keeps a stream that sends inside the idle window", async () => {
+		vi.useFakeTimers();
+		const timeoutMs = 1_000;
+		const encoder = new TextEncoder();
+		const pieces = [
+			`data: ${JSON.stringify({ choices: [{ delta: { content: "one" } }] })}\n\n`,
+			`data: ${JSON.stringify({ choices: [{ delta: { content: "two" } }] })}\n\n`,
+			"data: [DONE]\n\n",
+		];
+		let sent = 0;
+		const stream = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (sent >= pieces.length) {
+					controller.close();
+					return;
+				}
+				const piece = pieces[sent] ?? "";
+				sent += 1;
+				return new Promise((resolve) => {
+					setTimeout(() => {
+						controller.enqueue(encoder.encode(piece));
+						resolve();
+					}, timeoutMs - 100);
+				});
+			},
+		});
+		const fetchImpl = (async () =>
+			new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl, timeoutMs, logIntervalMs: 60_000 });
+		const pending = complete({ system: "rules", user: "stored page" });
+		try {
+			await vi.advanceTimersByTimeAsync(timeoutMs - 100);
+			await vi.advanceTimersByTimeAsync(timeoutMs - 100);
+			await vi.advanceTimersByTimeAsync(timeoutMs - 100);
+			await expect(pending).resolves.toBe("onetwo");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("aborts a stream that goes quiet", async () => {
+		vi.useFakeTimers();
+		const timeoutMs = 1_000;
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(
+					encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "a" } }] })}\n\n`),
+				);
+			},
+			pull() {
+				return new Promise(() => {});
+			},
+		});
+		const fetchImpl = (async () =>
+			new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+		const complete = xaiModel({ apiKey: "secret-key", fetch: fetchImpl, timeoutMs, logIntervalMs: 60_000 });
+		const pending = complete({ system: "rules", user: "stored page" });
+		const settled = expect(pending).rejects.toThrow("The model took too long.");
+		try {
+			await vi.advanceTimersByTimeAsync(0);
+			await vi.advanceTimersByTimeAsync(timeoutMs);
+			await settled;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });
 
 describe("env file", () => {
