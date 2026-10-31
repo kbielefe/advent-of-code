@@ -535,6 +535,10 @@ h1 {
 	margin-top: 0.35rem;
 }
 
+.thinking-stage {
+	margin: 0;
+}
+
 .thinking-stage[hidden] {
 	display: none;
 }
@@ -544,6 +548,18 @@ h1 {
 	color: var(--color-ink);
 	font-size: var(--text-meta);
 	font-weight: 600;
+}
+
+details.thinking-stage summary {
+	cursor: pointer;
+}
+
+details.thinking-stage summary::marker {
+	color: var(--color-christmas-green);
+}
+
+details.thinking-stage:not([open]) > .thinking-label {
+	margin-bottom: 0;
 }
 
 .thinking {

@@ -8,6 +8,7 @@ import {
 	needsSession,
 	emptyThinking,
 	noteThinking,
+	collapseThinkingStage,
 	paintStageThinking,
 	paintThinking,
 	paintWait,
@@ -679,7 +680,15 @@ describe("workshop page", () => {
 		expect(trimmed.stubs.length).toBe(THINKING_LIMIT);
 
 		const boxes = new Map<string, { hidden: boolean; textContent: string; scrollTop: number; scrollHeight: number }>();
-		const sections = new Map<string, { hidden: boolean; classList: { toggle: (name: string, on: boolean) => void; contains: (name: string) => boolean } }>();
+		const sections = new Map<
+			string,
+			{
+				hidden: boolean;
+				open: boolean;
+				dataset: { thinkingLive?: string };
+				classList: { toggle: (name: string, on: boolean) => void; contains: (name: string) => boolean };
+			}
+		>();
 		const doc = {
 			getElementById(id: string) {
 				if (id.startsWith("scaffold-stage-")) {
@@ -689,6 +698,8 @@ describe("workshop page", () => {
 						const names = new Set<string>();
 						section = {
 							hidden: true,
+							open: false,
+							dataset: {},
 							classList: {
 								toggle(name: string, on: boolean) {
 									if (on) names.add(name);
@@ -715,15 +726,38 @@ describe("workshop page", () => {
 				return null;
 			},
 		};
+		paintStageThinking(doc, traces, "stubs");
+		expect(sections.get("stubs")?.open).toBe(true);
+		expect(sections.get("tests")?.open).toBe(false);
+
+		sections.get("stubs")!.open = false;
+		paintStageThinking(doc, traces, "stubs");
+		expect(sections.get("stubs")?.open).toBe(false);
+
 		paintStageThinking(doc, traces, "tests");
 		expect(boxes.get("stubs")?.textContent).toContain("Parse the rows.");
 		expect(boxes.get("stubs")?.hidden).toBe(false);
 		expect(sections.get("stubs")?.hidden).toBe(false);
 		expect(sections.get("stubs")?.classList.contains("is-active")).toBe(false);
+		expect(sections.get("stubs")?.open).toBe(false);
 		expect(boxes.get("tests")?.textContent).toBe("The example expects 0.");
 		expect(sections.get("tests")?.classList.contains("is-active")).toBe(true);
+		expect(sections.get("tests")?.open).toBe(true);
 		expect(boxes.get("drawing")?.textContent).toBe("A grid of cells.");
 		expect(boxes.get("picture")?.textContent).toBe("A quiet courtyard.");
+
+		collapseThinkingStage(doc, "stubs");
+		collapseThinkingStage(doc, "drawing");
+		expect(sections.get("stubs")?.open).toBe(false);
+		paintStageThinking(doc, traces, "tests");
+		expect(sections.get("stubs")?.open).toBe(false);
+		expect(sections.get("tests")?.open).toBe(true);
+
+		paintStageThinking(doc, emptyThinking(), "");
+		expect(sections.get("stubs")?.open).toBe(false);
+		expect(sections.get("tests")?.open).toBe(false);
+		paintStageThinking(doc, traces, "stubs");
+		expect(sections.get("stubs")?.open).toBe(true);
 	});
 
 	test("thinking on the page keeps the newest part", () => {

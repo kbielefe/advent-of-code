@@ -85,6 +85,8 @@ export function noteThinking(traces, update) {
 	};
 }
 
+const COLLAPSIBLE_THINKING = new Set(["stubs", "tests"]);
+
 /** Paint the four traces. The active stage is the one the status line is talking about. */
 export function paintStageThinking(doc, traces, active) {
 	const current = traces ?? emptyThinking();
@@ -94,9 +96,34 @@ export function paintStageThinking(doc, traces, active) {
 		if (section) {
 			section.hidden = text === "";
 			section.classList?.toggle?.("is-active", stage === active && text !== "");
+			if (COLLAPSIBLE_THINKING.has(stage)) syncThinkingOpen(section, text !== "", stage === active);
 		}
 		paintThinking(doc.getElementById?.(`scaffold-thinking-${stage}`), text);
 	}
+}
+
+/**
+ * Stubs and tests open when that stage starts thinking.
+ * A region the user closed, or one that already finished, stays closed until the trace is cleared.
+ */
+function syncThinkingOpen(section, hasText, live) {
+	if (!hasText) {
+		section.open = false;
+		if (section.dataset) section.dataset.thinkingLive = "";
+		return;
+	}
+	if (!live || section.dataset?.thinkingLive === "live") return;
+	if (section.dataset) section.dataset.thinkingLive = "live";
+	section.open = true;
+}
+
+/** Close stubs or tests once that stage has finished. Later tokens do not open it again. */
+export function collapseThinkingStage(doc, stage) {
+	if (!COLLAPSIBLE_THINKING.has(stage)) return;
+	const section = doc.getElementById?.(`scaffold-stage-${stage}`);
+	if (!section) return;
+	section.open = false;
+	if (section.dataset) section.dataset.thinkingLive = "live";
 }
 
 /** Show the model's thinking. A long trace keeps the newest part. */
@@ -1084,6 +1111,7 @@ function boot(doc) {
 				},
 				onStage(stage) {
 					if (generation !== scaffoldGen) return;
+					collapseThinkingStage(doc, stage?.stage);
 					if (!stage?.ok) {
 						if (typeof stage?.message === "string" && stage.message !== "") {
 							waitLabel = stage.message;
