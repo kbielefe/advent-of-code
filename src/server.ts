@@ -82,6 +82,8 @@ export type ScaffoldView = {
   fixtures: { part: Part; name: string; input: string; expected: string }[];
   /** The whole Solve.hs module when the day is stored as scaffold files. Null for the older per-part stubs. */
   solve: string | null;
+  /** Stored Draw.js, or null when this day has no visualization yet. */
+  drawing: string | null;
 };
 
 export type BenchCompile = (input: { parser: string; stub: string }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
@@ -513,6 +515,7 @@ function scaffoldView(store: Store, year: number, day: number): ScaffoldView | n
     return {
       parser: parse?.source ?? "",
       solve: source,
+      drawing: store.scaffoldFile(scope, "Draw.js")?.source ?? null,
       parts,
       fixtures: store.scaffoldFixtures(scope).map((fixture) => ({
         part: fixture.part,
@@ -527,6 +530,7 @@ function scaffoldView(store: Store, year: number, day: number): ScaffoldView | n
   return {
     parser: store.parser(year, day) ?? "",
     solve: null,
+    drawing: null,
     parts,
     fixtures: store.fixtures(year, day).map((fixture) => ({
       part: fixture.part,

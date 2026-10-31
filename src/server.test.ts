@@ -767,10 +767,30 @@ describe("workshop server", () => {
 				}),
 			).toEqual({ status: 200, body: { ok: true } });
 			const day = await get(base, "/api/day?year=2025&day=3");
-			const scaffold = day.scaffold as { parser: string; solve: string; parts: { part: number }[] };
+			const scaffold = day.scaffold as { parser: string; solve: string; drawing: string | null; parts: { part: number }[] };
 			expect(scaffold.parser).toContain("parse = Input");
 			expect(scaffold.solve).toContain("part2 _ = 1");
 			expect(scaffold.parts.map((part) => part.part)).toEqual([1, 2]);
+			expect(scaffold.drawing).toBeNull();
+
+			expect(
+				await post(base, "/api/scaffold/accept", {
+					year: 2025,
+					day: 3,
+					proposal: {
+						files: [
+							{
+								path: "Draw.js",
+								source: "import { mountGrid } from \"/grid.js\";\nexport function mount(root, { sample }) {\n  return mountGrid(root, { frames: sample.frames });\n}\n",
+							},
+						],
+						fixtures: [],
+						picture: null,
+					},
+				}),
+			).toEqual({ status: 200, body: { ok: true } });
+			const drawn = await get(base, "/api/day?year=2025&day=3");
+			expect((drawn.scaffold as { drawing: string }).drawing).toContain("sample.frames");
 
 			expect(
 				await post(base, "/api/scaffold/solve", {

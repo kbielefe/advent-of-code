@@ -12,7 +12,11 @@ import {
 	paintStageThinking,
 	paintThinking,
 	paintWait,
+	drawingModuleSource,
+	drawingSource,
+	exampleSample,
 	mergeReview,
+	mountDrawing,
 	readScaffoldResponse,
 	render,
 	runDownload,
@@ -522,6 +526,7 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
 		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
+		expect(find(page, "draw-preview-slot")).toBeUndefined();
 		expect(find(page, "scaffold-retry-help")?.textContent).toBe(
 			"Nothing is stored until you accept. You can say what should change, then try again.",
 		);
@@ -564,6 +569,126 @@ describe("workshop page", () => {
 		expect(find(page, "scaffold-retry")?.disabled).toBe(true);
 		expect(find(page, "scaffold-feedback")?.disabled).toBe(true);
 		expect(find(page, "scaffold-feedback")?.value).toBe("Name the parser.");
+	});
+
+	test("a visualization review uses made-up frames", () => {
+		const steady = exampleSample(() => 0);
+		expect(exampleSample(() => 0)).toEqual(steady);
+		expect(steady.frames).toHaveLength(6);
+		expect(steady.values).toEqual([0, 0, 0, 0]);
+		for (const frame of steady.frames) {
+			expect(frame.cells).toHaveLength(4);
+			for (const row of frame.cells) expect(row).toEqual([".", ".", ".", ".", "."]);
+			expect(frame.marker).toEqual({ row: 0, col: 0 });
+		}
+		const edge = exampleSample(() => 1);
+		expect(edge.frames[0]?.cells[0]?.[0]).toBe(".");
+		expect(edge.frames[0]?.marker).toEqual({ row: 0, col: 0 });
+		expect(edge.values).toEqual([0, 0, 0, 0]);
+		const glyphs = [".", "#", "o", "+"];
+		for (const frame of exampleSample(() => 0.25).frames) {
+			expect(frame.marker.row).toBeGreaterThanOrEqual(0);
+			expect(frame.marker.row).toBeLessThan(4);
+			expect(frame.marker.col).toBeGreaterThanOrEqual(0);
+			expect(frame.marker.col).toBeLessThan(5);
+			for (const row of frame.cells) {
+				expect(row).toHaveLength(5);
+				for (const cell of row) expect(glyphs).toContain(cell);
+			}
+		}
+		expect(exampleSample(() => 0.25).values.every((value: number) => Number.isInteger(value) && value >= 0 && value < 10)).toBe(
+			true,
+		);
+
+		const doc = elementDocument();
+		const root = doc.createElement("div");
+		const sample = { frames: steady.frames, values: steady.values };
+		const seen: { stage: unknown; sample: unknown } = { stage: null, sample: null };
+		mountDrawing(
+			root,
+			(stage: unknown, options: { sample: unknown }) => {
+				seen.stage = stage;
+				seen.sample = options.sample;
+			},
+			sample,
+			doc,
+		);
+		const note = root.children[0] as { id?: string; className: string; textContent: string };
+		const stage = root.children[1] as { id?: string };
+		expect(note.textContent).toBe("Example data, not a solution.");
+		expect(note.id).toBe("draw-note");
+		expect(note.className).toBe("draw-note");
+		expect(stage.id).toBe("draw-stage");
+		expect(seen.stage).toBe(root.children[1]);
+		expect(seen.sample).toBe(sample);
+		expect(() => mountDrawing({ replaceChildren() {} }, () => {}, sample)).toThrow(/document/);
+
+		const gridUrl = "http://127.0.0.1:4173/grid.js";
+		expect(drawingModuleSource('import { mountGrid } from "/grid.js";\n', gridUrl)).toBe(
+			`import { mountGrid } from ${JSON.stringify(gridUrl)};\n`,
+		);
+		expect(drawingModuleSource("import { mountGrid } from '/grid.js';\n", gridUrl)).toBe(
+			`import { mountGrid } from ${JSON.stringify(gridUrl)};\n`,
+		);
+
+		const proposal = "export function mount(root, { sample }) { return sample.frames; }\n";
+		const stored = "export function mount() { return 1; }\n";
+		const page = fakeDocument();
+		let shown = "";
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false, scaffold: { ...scaffold, drawing: stored } },
+			{
+				onDrawing(source: string) {
+					shown = source;
+				},
+				review: {
+					proposal: { files: [{ path: "Draw.js", source: proposal }], fixtures: [], picture: null },
+					diff: {
+						refusal: null,
+						fixtures: [],
+						files: [{ path: "Draw.js", action: "add", note: null, lines: [{ kind: "add", text: "export function mount" }] }],
+					},
+				},
+			},
+		);
+		expect(shown).toBe(proposal);
+		expect(shown).not.toBe(stored);
+		const host = walk(page.getElementById("panel")).find(
+			(node) =>
+				node.children.some((child) => child.id === "diff-Draw.js") &&
+				node.children.some((child) => child.id === "draw-preview-slot"),
+		);
+		expect(host).toBeDefined();
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
+			{
+				onDrawing(source: string) {
+					shown = source;
+				},
+				review: {
+					proposal: { files: [{ path: "Draw.js", source: proposal }], fixtures: [], picture: null },
+					diff: { refusal: null, fixtures: [], files: [] },
+				},
+			},
+		);
+		expect(find(page, "draw-preview-slot")).toBeDefined();
+		expect(find(page, "diff-Draw.js")).toBeUndefined();
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false, scaffold: { ...scaffold, drawing: stored } },
+			{
+				onDrawing(source: string) {
+					shown = source;
+				},
+			},
+		);
+		expect(shown).toBe(stored);
+		expect(find(page, "draw-preview-slot")).toBeUndefined();
+		expect(drawingSource({ proposal: { files: [{ path: "Draw.js", source: " \n" }] } }, stored)).toBe(stored);
 	});
 
 	test("a scaffold stream shows thinking before the result", async () => {

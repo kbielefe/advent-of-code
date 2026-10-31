@@ -20,9 +20,9 @@ Fixtures are database rows: a name, the example input, and the expected output. 
 
 A later scaffold adds only what is new. It does not replace `Solve.hs`. That file is the human's, and a second run leaves it as it is. You may replace `Parse.hs` and `Draw.js` only when the human has not edited them.
 
-When the day is a grid, `Draw.js` drives the shared grid. Import it with `import { mountGrid } from "/grid.js"` and call `mountGrid(root, { frames })`. A frame is `{ cells, marker }`. `cells` is an array of rows of strings. `marker` is `{ row, col }` or null. Take the frames from the human's step stubs. Do not compute those steps yourself.
+When the day is a grid, `Draw.js` drives the shared grid. Import it with `import { mountGrid } from "/grid.js"`. Export `function mount(root, { sample })`. Pass `sample.frames` to `mountGrid(root, { frames })`. A frame is `{ cells, marker }`. `cells` is an array of rows of strings. `marker` is `{ row, col }` or null. `sample.frames` and `sample.values` are dummy data the workshop supplies. Do not build those frames yourself. Do not read the puzzle input. Do not compute an answer.
 
-When the day is not a grid, write the drawing in `Draw.js` for that day. Do not use the shared grid.
+When the day is not a grid, export the same `mount(root, { sample })` and draw from `sample`. Do not use the shared grid.
 
 The app stores your files in SQLite. It mounts them into the compiler only while it compiles, then removes the mount.
 
@@ -56,7 +56,7 @@ Write `Draw.js` only.
 
 Reply with `{ "files": [ { "path": "Draw.js", "source": "..." } ] }`.
 
-The grid rules above apply. Take the frames from the human's step stubs.
+The grid rules above apply. The workshop calls `mount(root, { sample })` with made-up frames and integers. Use that sample. Do not call the solver.
 
 ## Stage: picture
 

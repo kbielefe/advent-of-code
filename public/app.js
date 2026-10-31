@@ -280,6 +280,7 @@ export function render(doc, state, session = {}) {
 
 	const panel = doc.getElementById("panel");
 	panel.className = scaffold ? "bench-panel" : "card";
+	parkDrawing(doc);
 	panel.replaceChildren();
 	if (state.locked) {
 		const countdown = doc.createElement("p");
@@ -329,6 +330,9 @@ export function render(doc, state, session = {}) {
 	if (session.keepNotice !== true) {
 		const notice = doc.getElementById("notice");
 		notice.textContent = state.throttle ? `${state.throttle.timeLeft} left before the next request.` : "";
+	}
+	if (typeof session.onDrawing === "function") {
+		session.onDrawing(drawingSource(session.review, state.scaffold?.drawing));
 	}
 }
 
@@ -680,6 +684,7 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 	refused.textContent = review.diff?.refusal ?? "";
 	section.append(refused);
 
+	let sawDrawing = false;
 	for (const file of review.diff?.files ?? []) {
 		const block = doc.createElement("article");
 		const title = doc.createElement("h3");
@@ -701,6 +706,10 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 			pre.append(row);
 		}
 		block.append(pre);
+		if (file.path === "Draw.js") {
+			block.append(drawingSlot(doc));
+			sawDrawing = true;
+		}
 		section.append(block);
 	}
 
@@ -730,6 +739,8 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 		image.src = `data:image/png;base64,${review.proposal.picture}`;
 		section.append(image);
 	}
+
+	if (!sawDrawing && drawingSource(review, "") !== "") section.append(drawingSlot(doc));
 
 	const accept = doc.createElement("button");
 	accept.id = "scaffold-accept";
@@ -772,6 +783,88 @@ function fileLabel(action) {
 	if (action === "keep") return "left as it is";
 	if (action === "blocked") return "edited";
 	return "unchanged";
+}
+
+function drawingSlot(doc) {
+	const slot = doc.createElement("div");
+	slot.id = "draw-preview-slot";
+	return slot;
+}
+
+const EXAMPLE_GLYPHS = [".", "#", "o", "+"];
+const EXAMPLE_FRAMES = 6;
+const EXAMPLE_ROWS = 4;
+const EXAMPLE_COLS = 5;
+
+/** Made-up frames for reviewing a drawing. Not a puzzle and not a solution. */
+export function exampleSample(random = Math.random) {
+	const frames = [];
+	for (let index = 0; index < EXAMPLE_FRAMES; index += 1) {
+		const cells = [];
+		for (let row = 0; row < EXAMPLE_ROWS; row += 1) {
+			const line = [];
+			for (let col = 0; col < EXAMPLE_COLS; col += 1) {
+				line.push(EXAMPLE_GLYPHS[Math.floor(random() * EXAMPLE_GLYPHS.length) % EXAMPLE_GLYPHS.length]);
+			}
+			cells.push(line);
+		}
+		frames.push({
+			cells,
+			marker: {
+				row: Math.floor(random() * EXAMPLE_ROWS) % EXAMPLE_ROWS,
+				col: Math.floor(random() * EXAMPLE_COLS) % EXAMPLE_COLS,
+			},
+		});
+	}
+	const values = Array.from({ length: 4 }, () => Math.floor(random() * 10) % 10);
+	return { frames, values };
+}
+
+/** The proposal's Draw.js wins. A stored file is the example after that proposal is gone. */
+export function drawingSource(review, stored) {
+	const files = review?.proposal?.files;
+	if (Array.isArray(files)) {
+		const found = files.find((file) => file?.path === "Draw.js");
+		if (typeof found?.source === "string" && found.source.trim() !== "") return found.source;
+	}
+	if (typeof stored === "string" && stored.trim() !== "") return stored;
+	return "";
+}
+
+/** Blob modules do not resolve a root-relative import, so /grid.js becomes an absolute URL. */
+export function drawingModuleSource(source, gridUrl) {
+	return source.replaceAll(/from\s+["']\/grid\.js["']/g, `from ${JSON.stringify(gridUrl)}`);
+}
+
+export function mountDrawing(root, mount, sample, doc = root.ownerDocument) {
+	if (!doc?.createElement) throw new Error("The drawing needs a document.");
+	const note = doc.createElement("p");
+	note.id = "draw-note";
+	note.className = "draw-note";
+	note.textContent = "Example data, not a solution.";
+	const stage = doc.createElement("div");
+	stage.id = "draw-stage";
+	stage.className = "draw-stage";
+	root.replaceChildren(note, stage);
+	return mount(stage, { sample });
+}
+
+/** Keep the live example outside the panel so a re-render does not restart it. */
+function parkDrawing(doc) {
+	const preview = doc.getElementById("draw-preview");
+	const hold = doc.getElementById("draw-hold");
+	if (preview && hold && preview.parentElement !== hold) hold.append(preview);
+}
+
+export async function openDrawing(source, gridUrl) {
+	const rewritten = drawingModuleSource(source, gridUrl);
+	const blob = new Blob([rewritten], { type: "text/javascript" });
+	const url = URL.createObjectURL(blob);
+	try {
+		return await import(/* @vite-ignore */ url);
+	} finally {
+		URL.revokeObjectURL(url);
+	}
 }
 
 function stored(doc, label, text, html) {
@@ -818,6 +911,10 @@ function boot(doc) {
 	let retryPayload = null;
 	let scaffoldGen = 0;
 	let scaffoldAbort = null;
+	let drawingToken = 0;
+	let drawingShown = "";
+	let drawingLoading = false;
+	let drawingPlay = null;
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
@@ -952,7 +1049,65 @@ function boot(doc) {
 			scaffolding,
 			accepting,
 			keepNotice: true,
+			onDrawing: syncDrawing,
 		};
+	}
+
+	function releaseDrawing() {
+		const play = drawingPlay;
+		drawingPlay = null;
+		if (typeof play?.pause !== "function") return;
+		try {
+			play.pause();
+		} catch {
+			// A drawing can fail while it stops. The next example still mounts.
+		}
+	}
+
+	function syncDrawing(source) {
+		const preview = doc.getElementById("draw-preview");
+		const hold = doc.getElementById("draw-hold");
+		const slot = doc.getElementById("draw-preview-slot");
+		if (!preview || !hold) return;
+		const parent = slot ?? hold;
+		if (preview.parentElement !== parent) parent.append(preview);
+		hold.hidden = Boolean(slot) || source === "";
+		if (source === "") {
+			drawingToken += 1;
+			drawingShown = "";
+			drawingLoading = false;
+			releaseDrawing();
+			preview.hidden = true;
+			preview.replaceChildren();
+			return;
+		}
+		preview.hidden = false;
+		if (source === drawingShown && (preview.childElementCount > 0 || drawingLoading)) return;
+		const token = ++drawingToken;
+		drawingShown = source;
+		drawingLoading = true;
+		releaseDrawing();
+		preview.replaceChildren();
+		const sample = exampleSample();
+		const gridUrl = `${location.origin}/grid.js`;
+		void openDrawing(source, gridUrl)
+			.then((mod) => {
+				if (token !== drawingToken) return;
+				drawingLoading = false;
+				if (typeof mod.mount !== "function") throw new Error("Draw.js does not export mount.");
+				drawingPlay = mountDrawing(preview, mod.mount, sample) ?? null;
+			})
+			.catch((error) => {
+				if (token !== drawingToken) return;
+				drawingLoading = false;
+				drawingPlay = null;
+				const note = doc.createElement("p");
+				note.id = "draw-note";
+				note.className = "draw-note";
+				note.setAttribute?.("role", "alert");
+				note.textContent = error instanceof Error ? error.message : "This drawing did not start.";
+				preview.replaceChildren(note);
+			});
 	}
 
 	function startWait(label) {

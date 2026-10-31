@@ -43,6 +43,9 @@ describe("scaffold prompt", () => {
 		const drawing = stagePrompt("drawing");
 		expect(drawing).toContain("Stage: drawing");
 		expect(drawing).toContain('import { mountGrid } from "/grid.js"');
+		expect(drawing).toContain("function mount(root, { sample })");
+		expect(drawing).toContain("dummy data the workshop supplies");
+		expect(drawing).toContain("Do not call the solver.");
 		expect(drawing).toContain("Write `Draw.js` only.");
 		expect(drawing).not.toContain("Stage: picture");
 

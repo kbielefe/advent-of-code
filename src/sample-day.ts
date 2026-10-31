@@ -56,10 +56,8 @@ stepRows = length (rows (step sample))
 
 const drawSource = `import { mountGrid } from "/grid.js";
 
-const frames = [{ cells: [["."], ["#"]], marker: { row: 1, col: 0 } }];
-
-export function mount(root) {
-	return mountGrid(root, { frames });
+export function mount(root, { sample }) {
+	return mountGrid(root, { frames: sample.frames });
 }
 `;
 

@@ -310,6 +310,27 @@ h1 {
 	color: var(--color-christmas-red);
 }
 
+.draw-preview {
+	margin: 0.75rem 0 0;
+	padding: 0.85rem 1rem 1rem;
+	border: 1px solid var(--color-line);
+	border-radius: 0.75rem;
+	background: var(--color-card);
+}
+
+.draw-note {
+	margin: 0 0 0.65rem;
+	color: var(--color-ink);
+	font-family: var(--font-reading);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+#draw-preview-slot:empty {
+	display: none;
+}
+
 #scaffold-picture,
 #scenario-picture {
 	display: block;
