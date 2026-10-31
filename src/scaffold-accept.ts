@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { partArticle } from "./puzzle-html";
+import type { ModelComplete, ModelProgress } from "./scaffold-model";
 import {
   scaffoldScope,
   type Part,
@@ -17,6 +18,19 @@ export type ScaffoldProposal = {
   /** Base64 PNG, without a data-URL prefix. Null when this proposal has no picture. */
   picture: string | null;
 };
+
+/** Stubs first, then tests and the drawing together, then the picture. */
+export type ScaffoldStage = "stubs" | "tests" | "drawing" | "picture";
+
+export type StageUpdate = ModelProgress & { stage: ScaffoldStage };
+
+export type StageResult =
+  | { ok: true; stage: ScaffoldStage; proposal: ScaffoldProposal }
+  | { ok: false; stage: ScaffoldStage; message: string; reason: "model-error" | "unparsed" };
+
+export type ScaffoldRun =
+  | { ok: true; proposal: ScaffoldProposal }
+  | { ok: false; message: string; reason: "model-error" | "unparsed" };
 
 export type DiffLine = { kind: "same" | "add" | "del"; text: string };
 
@@ -43,18 +57,100 @@ export function puzzleText(part1: string, part2: string | null): string {
   return `${first}\n\n${partArticle(part2, 2) ?? part2}`;
 }
 
-export function proposalFromModel(text: string): ScaffoldProposal {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const raw = fenced ? fenced[1] : text;
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end < start) throw new Error("The model did not return a scaffold.");
-  try {
-    return proposalFromClient(JSON.parse(raw.slice(start, end + 1)) as unknown);
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new Error("The model did not return a scaffold.");
-    throw error;
+/** The shared instructions plus the one stage this chat is writing. */
+export function stagePrompt(stage: ScaffoldStage): string {
+  const heading = `## Stage: ${stage}`;
+  const start = scaffoldPrompt.indexOf(heading);
+  if (start < 0) throw new Error(`The scaffold prompt has no ${stage} stage.`);
+  const shared = scaffoldPrompt.slice(0, scaffoldPrompt.search(/^## Stage: /m)).trimEnd();
+  const rest = scaffoldPrompt.slice(start + heading.length);
+  const next = rest.search(/^## Stage: /m);
+  const body = (next < 0 ? rest : rest.slice(0, next)).trim();
+  return `${shared}\n\n${body}\n`;
+}
+
+/**
+ * Stubs, then the fixture chat and the drawing chat together, then the picture.
+ * A stub failure stops the run. A later failure is reported and the other chats still finish.
+ * The picture waits until the fixture chat and the drawing chat have both settled.
+ */
+export async function scaffoldStages(
+  complete: ModelComplete,
+  puzzle: string,
+  signal: AbortSignal,
+  onUpdate: (update: StageUpdate) => void,
+  onStage: (result: StageResult) => void,
+): Promise<ScaffoldRun> {
+  const stubs = await runStage(complete, "stubs", puzzle, signal, onUpdate, onStage);
+  if (!stubs.ok) return { ok: false, message: stubs.message, reason: stubs.reason };
+
+  const withStubs = stubContext(puzzle, stubs.proposal);
+  const settled = await Promise.allSettled([
+    runStage(complete, "tests", withStubs, signal, onUpdate, onStage),
+    runStage(complete, "drawing", withStubs, signal, onUpdate, onStage),
+  ]);
+  if (signal.aborted) throw abortError();
+
+  let proposal = stubs.proposal;
+  for (const item of settled) {
+    if (item.status === "rejected") {
+      if (signal.aborted || isAbort(item.reason)) throw item.reason instanceof Error ? item.reason : abortError();
+      continue;
+    }
+    if (item.value.ok) proposal = mergeProposals(proposal, item.value.proposal);
   }
+
+  const picture = await runStage(complete, "picture", puzzle, signal, onUpdate, onStage);
+  if (picture.ok) proposal = mergeProposals(proposal, picture.proposal);
+  return { ok: true, proposal };
+}
+
+export function proposalFromModel(text: string): ScaffoldProposal {
+  return proposalFromClient(modelRecord(text));
+}
+
+/** Keep the one piece this stage was asked for. A full reply still yields only that piece. */
+export function proposalForStage(text: string, stage: ScaffoldStage): ScaffoldProposal {
+  const record = modelRecord(text);
+  if (stage === "stubs") {
+    const listed = Array.isArray(record.files) ? record.files : [];
+    const wanted = listed.filter(
+      (file) => isFileRecord(file) && (file.path === "Parse.hs" || file.path === "Solve.hs"),
+    );
+    if (!wanted.some((file) => isFileRecord(file) && file.path === "Parse.hs")) {
+      throw new Error("The scaffold has no Parse.hs.");
+    }
+    if (!wanted.some((file) => isFileRecord(file) && file.path === "Solve.hs")) {
+      throw new Error("The scaffold has no Solve.hs.");
+    }
+    const proposal = proposalFromClient({ files: wanted });
+    const parse = proposal.files.find((file) => file.path === "Parse.hs");
+    const solve = proposal.files.find((file) => file.path === "Solve.hs");
+    if (!parse) throw new Error("The scaffold has no Parse.hs.");
+    if (!solve) throw new Error("The scaffold has no Solve.hs.");
+    return { files: [parse, solve], fixtures: [], picture: null };
+  }
+  if (stage === "tests") {
+    if (!Array.isArray(record.fixtures)) throw new Error("The scaffold has no fixtures.");
+    const proposal = proposalFromClient({ fixtures: record.fixtures });
+    return { files: [], fixtures: proposal.fixtures, picture: null };
+  }
+  if (stage === "drawing") {
+    const files = Array.isArray(record.files)
+      ? record.files.filter((file) => isFileRecord(file) && file.path === "Draw.js")
+      : [];
+    if (files.length === 0) throw new Error("The scaffold has no Draw.js.");
+    const proposal = proposalFromClient({ files });
+    const draw = proposal.files.find((file) => file.path === "Draw.js");
+    if (!draw) throw new Error("The scaffold has no Draw.js.");
+    return { files: [draw], fixtures: [], picture: null };
+  }
+  if (typeof record.picture !== "string" || record.picture.trim() === "") {
+    throw new Error("The scaffold has no picture.");
+  }
+  const proposal = proposalFromClient({ picture: record.picture });
+  if (proposal.picture === null) throw new Error("The scaffold has no picture.");
+  return { files: [], fixtures: [], picture: proposal.picture };
 }
 
 export function proposalFromClient(value: unknown): ScaffoldProposal {
@@ -80,7 +176,8 @@ export function proposalFromClient(value: unknown): ScaffoldProposal {
     if (typeof record.picture !== "string") throw new Error("The picture must be a PNG.");
     picture = pngBytes(record.picture).toString("base64");
   }
-  if (files.length === 0 && fixtures.length === 0 && picture === null) {
+  const fixturesGiven = Array.isArray(record.fixtures);
+  if (files.length === 0 && !fixturesGiven && picture === null) {
     throw new Error("The scaffold has nothing to write.");
   }
   return { files, fixtures, picture };
@@ -173,6 +270,94 @@ export function pngBytes(picture: string): Buffer {
   }
   if (bytes.length > 512 * 1024) throw new Error("The picture is too large.");
   return bytes;
+}
+
+async function runStage(
+  complete: ModelComplete,
+  stage: ScaffoldStage,
+  user: string,
+  signal: AbortSignal,
+  onUpdate: (update: StageUpdate) => void,
+  onStage: (result: StageResult) => void,
+): Promise<StageResult> {
+  if (signal.aborted) throw abortError();
+  let raw: string;
+  try {
+    raw = await complete({ system: stagePrompt(stage), user, signal }, (progress) => {
+      onUpdate({ ...progress, stage });
+    });
+  } catch (error) {
+    if (signal.aborted || isAbort(error)) throw error instanceof Error ? error : abortError();
+    const message = error instanceof Error ? error.message : "The model request failed.";
+    const result: StageResult = { ok: false, stage, message, reason: "model-error" };
+    onStage(result);
+    return result;
+  }
+  try {
+    const proposal = proposalForStage(raw, stage);
+    const result: StageResult = { ok: true, stage, proposal };
+    onStage(result);
+    return result;
+  } catch (error) {
+    if (signal.aborted || isAbort(error)) throw error instanceof Error ? error : abortError();
+    const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
+    const result: StageResult = { ok: false, stage, message, reason: "unparsed" };
+    onStage(result);
+    return result;
+  }
+}
+
+function stubContext(puzzle: string, stubs: ScaffoldProposal): string {
+  const blocks = (["Parse.hs", "Solve.hs"] as const).flatMap((path) => {
+    const file = stubs.files.find((item) => item.path === path);
+    return file ? [`----- ${path}\n${file.source}`] : [];
+  });
+  return `${puzzle}\n\n${blocks.join("\n\n")}`;
+}
+
+function mergeProposals(current: ScaffoldProposal, next: ScaffoldProposal): ScaffoldProposal {
+  const files = [...current.files];
+  for (const file of next.files) {
+    const index = files.findIndex((item) => item.path === file.path);
+    if (index >= 0) files[index] = file;
+    else files.push(file);
+  }
+  return {
+    files,
+    fixtures: next.fixtures.length > 0 ? next.fixtures : current.fixtures,
+    picture: next.picture ?? current.picture,
+  };
+}
+
+function modelRecord(text: string): Record<string, unknown> {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
+  const raw = fenced ? fenced[1] : text;
+  const start = raw.indexOf("{");
+  const end = raw.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("The model did not return a scaffold.");
+  let value: unknown;
+  try {
+    value = JSON.parse(raw.slice(start, end + 1)) as unknown;
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error("The model did not return a scaffold.");
+    throw error;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("The model did not return a scaffold.");
+  }
+  return value as Record<string, unknown>;
+}
+
+function isFileRecord(value: unknown): value is { path: unknown } {
+  return typeof value === "object" && value !== null && "path" in value;
+}
+
+function abortError(): Error {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
 }
 
 class Refusal extends Error {

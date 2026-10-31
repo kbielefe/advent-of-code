@@ -10,9 +10,8 @@ import {
   acceptScaffold,
   diffScaffold,
   proposalFromClient,
-  proposalFromModel,
   puzzleText,
-  scaffoldPrompt,
+  scaffoldStages,
   type ScaffoldProposal,
 } from "./scaffold-accept";
 import { xaiModel, type ModelComplete } from "./scaffold-model";
@@ -398,11 +397,43 @@ async function serveScaffold(
     res.on("close", () => {
       if (!res.writableEnded) client.abort();
     });
-    let raw: string;
+    const scope = scaffoldScope(when.year, when.day);
     try {
-      raw = await complete({ system: scaffoldPrompt, user: puzzleText(part1, part2), signal: client.signal }, (progress) => {
-        write("update", progress);
+      const finished = await scaffoldStages(
+        complete,
+        puzzleText(part1, part2),
+        client.signal,
+        (progress) => {
+          write("update", progress);
+        },
+        (stage) => {
+          if (!stage.ok) {
+            write("stage", { ok: false, stage: stage.stage, message: stage.message });
+            return;
+          }
+          write("stage", {
+            ok: true,
+            stage: stage.stage,
+            proposal: stage.proposal,
+            diff: diffScaffold(store, scope, stage.proposal),
+          });
+        },
+      );
+      if (!finished.ok) {
+        finish(finished.reason, finished.message);
+        write("result", { ok: false, message: finished.message });
+        endStream(res);
+        return;
+      }
+      finish("proposed");
+      span.setAttribute("scaffold.file_count", finished.proposal.files.length);
+      span.setAttribute("scaffold.fixture_count", finished.proposal.fixtures.length);
+      write("result", {
+        ok: true,
+        proposal: finished.proposal,
+        diff: diffScaffold(store, scope, finished.proposal),
       });
+      endStream(res);
     } catch (error) {
       if (client.signal.aborted || res.writableEnded) {
         finish("client-closed");
@@ -413,23 +444,7 @@ async function serveScaffold(
       finish("model-error", message);
       write("result", { ok: false, message });
       endStream(res);
-      return;
     }
-    let proposal: ScaffoldProposal;
-    try {
-      proposal = proposalFromModel(raw);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
-      finish("unparsed", message);
-      write("result", { ok: false, message });
-      endStream(res);
-      return;
-    }
-    finish("proposed");
-    span.setAttribute("scaffold.file_count", proposal.files.length);
-    span.setAttribute("scaffold.fixture_count", proposal.fixtures.length);
-    write("result", { ok: true, proposal, diff: diffScaffold(store, scaffoldScope(when.year, when.day), proposal) });
-    endStream(res);
   });
 }
 

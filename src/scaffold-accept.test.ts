@@ -2,7 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { acceptScaffold, diffScaffold, exportSource, proposalFromModel, type ScaffoldProposal } from "./scaffold-accept";
+import {
+	acceptScaffold,
+	diffScaffold,
+	exportSource,
+	proposalForStage,
+	proposalFromModel,
+	type ScaffoldProposal,
+} from "./scaffold-accept";
 import { databaseFileName, openStore, scaffoldScope, type Store } from "./store";
 
 const PNG =
@@ -212,6 +219,38 @@ describe("scaffold accept", () => {
 			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(before);
 			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
 		});
+	});
+
+	test("an explicit empty fixture list is a scaffold with nothing else to write", () => {
+		expect(proposalFromModel(JSON.stringify({ fixtures: [] }))).toEqual({
+			files: [],
+			fixtures: [],
+			picture: null,
+		});
+		expect(() => proposalFromModel(JSON.stringify({ files: [] }))).toThrow(/nothing to write/);
+		expect(() => proposalFromModel("{}")).toThrow(/nothing to write/);
+	});
+
+	test("each stage keeps only the piece it was asked for", () => {
+		const raw = JSON.stringify(proposal);
+		expect(proposalForStage(raw, "stubs").files.map((file) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
+		expect(proposalForStage(raw, "stubs").picture).toBeNull();
+		expect(proposalForStage(raw, "tests")).toEqual({
+			files: [],
+			fixtures: proposal.fixtures,
+			picture: null,
+		});
+		expect(proposalForStage(JSON.stringify({ fixtures: [] }), "tests").fixtures).toEqual([]);
+		expect(proposalForStage(raw, "drawing").files.map((file) => file.path)).toEqual(["Draw.js"]);
+		expect(proposalForStage(raw, "picture")).toEqual({ files: [], fixtures: [], picture: PNG });
+		expect(() => proposalForStage(JSON.stringify({ files: [] }), "stubs")).toThrow(/no Parse\.hs/);
+		expect(() => proposalForStage(JSON.stringify({ files: [{ path: "Parse.hs", source: "module Parse where\n" }] }), "stubs")).toThrow(
+			/no Solve\.hs/,
+		);
+		expect(() => proposalForStage(JSON.stringify({ files: proposal.files.filter((file) => file.path !== "Draw.js") }), "drawing")).toThrow(
+			/no Draw\.js/,
+		);
+		expect(() => proposalForStage(JSON.stringify({ files: proposal.files }), "picture")).toThrow(/no picture/);
 	});
 
 	test("rejects a model file the app writes itself", () => {

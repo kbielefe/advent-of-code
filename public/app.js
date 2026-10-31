@@ -44,10 +44,19 @@ export const THINKING_LIMIT = 12_000;
 
 /** The status line for one scaffold update. The clock stays on the notice beside it. */
 export function scaffoldLabel(update, previous = "Asking the model") {
-	if (update?.phase === "connected") return "Waiting for the model";
-	if (update?.phase === "thinking") return "Thinking";
-	if (update?.phase === "writing") return "Writing the scaffold";
+	const stage = stageLabel(update?.stage);
+	if (update?.phase === "connected") return stage ? `Waiting for ${stage}` : "Waiting for the model";
+	if (update?.phase === "thinking") return stage ? `Thinking about ${stage}` : "Thinking";
+	if (update?.phase === "writing") return stage ? `Writing ${stage}` : "Writing the scaffold";
 	return previous;
+}
+
+function stageLabel(stage) {
+	if (stage === "stubs") return "the stubs";
+	if (stage === "tests") return "the tests";
+	if (stage === "drawing") return "the visualization";
+	if (stage === "picture") return "the picture";
+	return "";
 }
 
 /** Characters written so far, for the notice. Empty unless the model is writing. */
@@ -67,8 +76,8 @@ export function paintThinking(box, text) {
 	if (shown !== "" && typeof box.scrollTop === "number") box.scrollTop = box.scrollHeight || 0;
 }
 
-/** Read a scaffold response. JSON is a finished result. An event stream reports updates first. */
-export async function readScaffoldResponse(response, onUpdate) {
+/** Read a scaffold response. JSON is a finished result. An event stream reports updates, then each stage, then the result. */
+export async function readScaffoldResponse(response, onUpdate, onStage) {
 	const type = response.headers.get("content-type") ?? "";
 	if (!type.includes("text/event-stream")) {
 		const payload = await response.json();
@@ -84,6 +93,7 @@ export async function readScaffoldResponse(response, onUpdate) {
 	let result = null;
 	const take = (event, data) => {
 		if (event === "update") onUpdate?.(data);
+		else if (event === "stage") onStage?.(data);
 		else if (event === "result") result = data;
 	};
 	while (true) {
@@ -155,7 +165,10 @@ export function paintWait(doc, notice, label, elapsedMs, detail = "") {
 export async function runScaffold(io, prompt) {
 	const attempt = async () => {
 		prompt.onAttempt?.();
-		return io.scaffold((update) => prompt.onUpdate?.(update));
+		return io.scaffold(
+			(update) => prompt.onUpdate?.(update),
+			(stage) => prompt.onStage?.(stage),
+		);
 	};
 	const first = await attempt();
 	if (!needsKey(first)) return first;
@@ -233,7 +246,7 @@ export function render(doc, state, session = {}) {
 
 	if (!state.locked) panel.append(scenarioPicture(doc, state.picture));
 
-	if (session.review) panel.append(renderReview(doc, session.review, session.scaffolding === true));
+	if (session.review) panel.append(renderReview(doc, session.review, session.accepting === true));
 
 	if (!scaffold) {
 		if (!state.locked) {
@@ -589,7 +602,7 @@ function scaffoldButton(doc, scaffolding) {
 	return button;
 }
 
-function renderReview(doc, review, scaffolding) {
+function renderReview(doc, review, acceptDisabled) {
 	const section = doc.createElement("section");
 	section.id = "scaffold-review";
 	const heading = doc.createElement("h2");
@@ -658,7 +671,7 @@ function renderReview(doc, review, scaffolding) {
 	accept.type = "button";
 	accept.className = "action";
 	accept.dataset.scaffold = "accept";
-	accept.disabled = scaffolding;
+	accept.disabled = acceptDisabled === true;
 	accept.textContent = "Accept";
 	section.append(accept);
 	return section;
@@ -701,6 +714,9 @@ function boot(doc) {
 	const bench = { part: 1, stubs: {}, open: {}, results: {}, running: false };
 	let review = null;
 	let scaffolding = false;
+	let accepting = false;
+	let acceptedThisRun = false;
+	let pendingStages = null;
 	let waitTimer = 0;
 	let waitLabel = "Asking the model";
 	let waitDetail = "";
@@ -712,9 +728,13 @@ function boot(doc) {
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
 		if (scaffoldAction) {
-			if (scaffoldAction.disabled || busy || bench.running) return;
-			if (scaffoldAction.dataset.scaffold === "accept") void beginAccept();
-			else void beginScaffold();
+			if (scaffoldAction.dataset.scaffold === "accept") {
+				if (scaffoldAction.disabled || accepting || bench.running) return;
+				void beginAccept();
+				return;
+			}
+			if (scaffoldAction.disabled || busy || bench.running || accepting) return;
+			void beginScaffold();
 			return;
 		}
 		const copy = event.target.closest?.("#copy-answer");
@@ -800,8 +820,8 @@ function boot(doc) {
 		saveSession(sessionId) {
 			return postJson("/api/session", { sessionId });
 		},
-		scaffold(onUpdate) {
-			return postScaffold("/api/scaffold", { year: state.year, day: state.day }, onUpdate);
+		scaffold(onUpdate, onStage) {
+			return postScaffold("/api/scaffold", { year: state.year, day: state.day }, onUpdate, onStage);
 		},
 		saveKey(apiKey) {
 			return postJson("/api/xai-key", { apiKey });
@@ -817,6 +837,7 @@ function boot(doc) {
 			results: bench.results,
 			review,
 			scaffolding,
+			accepting,
 			keepNotice: true,
 		};
 	}
@@ -886,10 +907,34 @@ function boot(doc) {
 		notice.textContent = text;
 	}
 
+	function paintSession() {
+		const stub = doc.getElementById("stub");
+		const focused = doc.activeElement === stub;
+		const start = stub?.selectionStart;
+		const end = stub?.selectionEnd;
+		const scrollTop = stub?.scrollTop;
+		render(doc, state, session());
+		const again = doc.getElementById("stub");
+		if (!again) return;
+		if (typeof scrollTop === "number") {
+			again.scrollTop = scrollTop;
+			const highlight = doc.getElementById("stub-highlight");
+			if (highlight) highlight.scrollTop = scrollTop;
+		}
+		if (!focused) return;
+		again.focus();
+		if (typeof start === "number" && typeof end === "number") {
+			again.selectionStart = start;
+			again.selectionEnd = end;
+		}
+	}
+
 	async function beginScaffold() {
-		if (busy || bench.running || !state) return;
+		if (busy || bench.running || accepting || !state) return;
 		busy = true;
 		scaffolding = true;
+		acceptedThisRun = false;
+		pendingStages = null;
 		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
@@ -901,6 +946,21 @@ function boot(doc) {
 				},
 				onUpdate(update) {
 					showUpdate(update);
+				},
+				onStage(stage) {
+					if (!stage?.ok) {
+						if (typeof stage?.message === "string" && stage.message !== "") {
+							waitLabel = stage.message;
+							paintWait(doc, notice, waitLabel, Math.max(0, Date.now() - waitStarted), "");
+						}
+						return;
+					}
+					if (accepting) {
+						pendingStages = mergeReview(pendingStages, stage);
+						return;
+					}
+					review = mergeReview(review, stage);
+					paintSession();
 				},
 				open() {
 					pauseWait();
@@ -917,60 +977,79 @@ function boot(doc) {
 				},
 			});
 			if (!result.ok) {
-				review = null;
+				if (!review) review = null;
 				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared."));
 				return;
 			}
-			review = { proposal: result.proposal, diff: result.diff };
+			if (!acceptedThisRun && !accepting) review = { proposal: result.proposal, diff: result.diff };
 			clearThinking();
 			stopWait("");
 		} catch (error) {
-			review = null;
+			if (!review) review = null;
 			stopWait(error instanceof Error ? error.message : "The scaffold was not prepared.");
 		} finally {
 			busy = false;
 			scaffolding = false;
 			if (!review) notice.dataset.hold = "";
-			render(doc, state, session());
+			paintSession();
 		}
 	}
 
 	async function beginAccept() {
-		if (busy || bench.running || !state || !review) return;
-		busy = true;
-		scaffolding = true;
+		if (accepting || bench.running || !state || !review?.proposal) return;
+		accepting = true;
+		const proposal = snapshotProposal(review.proposal);
+		const during = scaffolding;
 		const notice = doc.getElementById("notice");
-		notice.dataset.hold = "scaffold";
-		notice.classList.add("quiet");
-		notice.textContent = "Storing the scaffold.";
-		render(doc, state, session());
+		if (!during) {
+			notice.dataset.hold = "scaffold";
+			notice.classList.add("quiet");
+			notice.textContent = "Storing the scaffold.";
+		}
+		paintSession();
 		try {
 			const result = await postJson("/api/scaffold/accept", {
 				year: state.year,
 				day: state.day,
-				proposal: review.proposal,
+				proposal,
 			});
 			if (!result.ok) {
-				review = {
-					...review,
-					diff: { ...review.diff, refusal: result.message ?? "This scaffold was not written." },
-				};
-				notice.classList.remove("quiet");
-				notice.dataset.hold = "";
-				notice.textContent = "";
+				if (pendingStages) {
+					review = mergeReview(review, pendingStages);
+					pendingStages = null;
+				}
+				if (review) {
+					review = {
+						...review,
+						diff: { ...review.diff, refusal: result.message ?? "This scaffold was not written." },
+					};
+				}
+				if (!scaffolding) {
+					notice.classList.remove("quiet");
+					notice.dataset.hold = "";
+					notice.textContent = "";
+				}
 				return;
 			}
+			const arrived = pendingStages;
+			pendingStages = null;
 			review = null;
-			notice.classList.add("quiet");
-			notice.textContent = "Scaffold stored.";
+			if (scaffolding) acceptedThisRun = true;
+			if (!scaffolding) {
+				notice.classList.add("quiet");
+				notice.textContent = "Scaffold stored.";
+			}
 			await refresh();
+			review = pendingStages ? mergeReview(arrived, pendingStages) : arrived;
+			pendingStages = null;
 		} catch (error) {
-			notice.classList.remove("quiet");
-			notice.textContent = error instanceof Error ? error.message : "This scaffold was not written.";
+			if (!scaffolding) {
+				notice.classList.remove("quiet");
+				notice.textContent = error instanceof Error ? error.message : "This scaffold was not written.";
+			}
 		} finally {
-			busy = false;
-			scaffolding = false;
-			render(doc, state, session());
+			accepting = false;
+			paintSession();
 		}
 	}
 
@@ -1129,13 +1208,65 @@ function wasmBytes(base64) {
 	return bytes;
 }
 
-async function postScaffold(url, body, onUpdate) {
+async function postScaffold(url, body, onUpdate, onStage) {
 	const response = await fetch(url, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
 	});
-	return readScaffoldResponse(response, onUpdate);
+	return readScaffoldResponse(response, onUpdate, onStage);
+}
+
+/** Fold a later stage into the review on screen. Files merge by path. Empty fixtures leave the ones already shown. */
+export function mergeReview(current, stage) {
+	const incoming = {
+		proposal: {
+			files: stage?.proposal?.files ?? [],
+			fixtures: stage?.proposal?.fixtures ?? [],
+			picture: stage?.proposal?.picture ?? null,
+		},
+		diff: {
+			files: stage?.diff?.files ?? [],
+			fixtures: stage?.diff?.fixtures ?? [],
+			refusal: stage?.diff?.refusal ?? null,
+		},
+	};
+	if (!current) return incoming;
+	return {
+		proposal: {
+			files: mergeByPath(current.proposal?.files, incoming.proposal.files),
+			fixtures: incoming.proposal.fixtures.length > 0 ? incoming.proposal.fixtures : (current.proposal?.fixtures ?? []),
+			picture: incoming.proposal.picture ?? current.proposal?.picture ?? null,
+		},
+		diff: {
+			files: mergeByPath(current.diff?.files, incoming.diff.files),
+			fixtures: incoming.diff.fixtures.length > 0 ? incoming.diff.fixtures : (current.diff?.fixtures ?? []),
+			refusal: incoming.diff.refusal ?? current.diff?.refusal ?? null,
+		},
+	};
+}
+
+function mergeByPath(current, incoming) {
+	const files = [...(current ?? [])];
+	for (const file of incoming ?? []) {
+		const index = files.findIndex((item) => item.path === file.path);
+		if (index >= 0) files[index] = file;
+		else files.push(file);
+	}
+	return files;
+}
+
+function snapshotProposal(proposal) {
+	return {
+		files: (proposal.files ?? []).map((file) => ({ path: file.path, source: file.source })),
+		fixtures: (proposal.fixtures ?? []).map((fixture) => ({
+			part: fixture.part,
+			name: fixture.name,
+			input: fixture.input,
+			expected: fixture.expected,
+		})),
+		picture: proposal.picture ?? null,
+	};
 }
 
 async function postJson(url, body) {

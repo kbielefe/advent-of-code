@@ -8,6 +8,7 @@ import {
 	needsSession,
 	paintThinking,
 	paintWait,
+	mergeReview,
 	readScaffoldResponse,
 	render,
 	runDownload,
@@ -488,6 +489,23 @@ describe("workshop page", () => {
 		);
 		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
+		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
+			{
+				scaffolding: true,
+				review: {
+					proposal: { files: [{ path: "Parse.hs", source: "module Parse where\n" }], fixtures: [], picture: null },
+					diff: { refusal: null, fixtures: [], files: [{ path: "Parse.hs", action: "add", note: null, lines: [] }] },
+				},
+			},
+		);
+		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
+		expect(find(page, "scaffold-day")?.disabled).toBe(true);
+		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
+		expect(find(page, "diff-Parse.hs")).toBeDefined();
 	});
 
 	test("a scaffold stream shows thinking before the result", async () => {
@@ -519,6 +537,73 @@ describe("workshop page", () => {
 		expect(scaffoldLabel({ phase: "writing", written: 1200 })).toBe("Writing the scaffold");
 		expect(scaffoldCount({ phase: "writing", written: 1200 })).toBe("1,200 characters");
 		expect(scaffoldCount({ phase: "thinking" })).toBe("");
+		expect(scaffoldLabel({ phase: "thinking", stage: "stubs" })).toBe("Thinking about the stubs");
+		expect(scaffoldLabel({ phase: "writing", stage: "tests" })).toBe("Writing the tests");
+		expect(scaffoldLabel({ phase: "thinking", stage: "drawing" })).toBe("Thinking about the visualization");
+		expect(scaffoldLabel({ phase: "writing", stage: "picture" })).toBe("Writing the picture");
+		expect(scaffoldLabel({ phase: "connected" })).toBe("Waiting for the model");
+	});
+
+	test("a scaffold stream delivers a stage before the result", async () => {
+		const stages: unknown[] = [];
+		const response = new Response(
+			new ReadableStream({
+				start(controller) {
+					const encode = new TextEncoder();
+					controller.enqueue(
+						encode.encode(
+							'event: stage\ndata: {"ok":true,"stage":"stubs","proposal":{"files":[{"path":"Parse.hs","source":"parse"}]},"diff":{"files":[{"path":"Parse.hs"}]}}\n\n',
+						),
+					);
+					controller.enqueue(encode.encode('event: result\ndata: {"ok":true,"proposal":{"files":[]},"diff":{}}\n\n'));
+					controller.close();
+				},
+			}),
+			{ status: 200, headers: { "content-type": "text/event-stream" } },
+		);
+		await expect(readScaffoldResponse(response, () => {}, (stage: unknown) => stages.push(stage))).resolves.toEqual({
+			ok: true,
+			proposal: { files: [] },
+			diff: {},
+		});
+		expect(stages).toEqual([
+			{
+				ok: true,
+				stage: "stubs",
+				proposal: { files: [{ path: "Parse.hs", source: "parse" }] },
+				diff: { files: [{ path: "Parse.hs" }] },
+			},
+		]);
+	});
+
+	test("a later stage keeps the stub files already on the review", () => {
+		const merged = mergeReview(
+			{
+				proposal: {
+					files: [
+						{ path: "Parse.hs", source: "parse" },
+						{ path: "Solve.hs", source: "solve" },
+					],
+					fixtures: [],
+					picture: null,
+				},
+				diff: {
+					files: [
+						{ path: "Parse.hs", action: "add" },
+						{ path: "Solve.hs", action: "add" },
+					],
+					fixtures: [],
+					refusal: null,
+				},
+			},
+			{
+				proposal: { files: [], fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }], picture: null },
+				diff: { files: [], fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }], refusal: null },
+			},
+		);
+		expect(merged.proposal.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
+		expect(merged.diff.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
+		expect(merged.proposal.fixtures).toEqual([{ part: 1, name: "example", input: "1\n", expected: "0" }]);
 	});
 
 	test("thinking on the page keeps the newest part", () => {

@@ -333,7 +333,7 @@ describe("workshop server", () => {
 				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
 				expect(seen).toBe(`${part1}\n\n${part2}`);
 				expect(JSON.stringify({ year: 2025, day: 3 })).not.toContain(part1);
-				expect(calls).toBe(1);
+				expect(calls).toBe(4);
 				expect(http.calls).toEqual([]);
 				expect(asked.status).toBe(200);
 				expect(asked.body.ok).toBe(true);
@@ -428,6 +428,154 @@ describe("workshop server", () => {
 				} finally {
 					release();
 				}
+			},
+			{ model },
+		);
+	});
+
+	test("stubs finish before the tests and the drawing overlap, and the picture waits", async () => {
+		const order: string[] = [];
+		const users = new Map<string, string>();
+		let testsStarted = false;
+		let drawingStarted = false;
+		let pictureStarted = false;
+		let releaseTests: () => void = () => {};
+		let releaseDrawing: () => void = () => {};
+		const testsGate = new Promise<void>((resolve) => {
+			releaseTests = resolve;
+		});
+		const drawingGate = new Promise<void>((resolve) => {
+			releaseDrawing = resolve;
+		});
+		let markBoth: () => void = () => {};
+		const bothStarted = new Promise<void>((resolve) => {
+			markBoth = resolve;
+		});
+		const model: ModelComplete = async ({ system, user }) => {
+			const stage = stageOf(system);
+			order.push(stage);
+			users.set(stage, user);
+			if (stage === "tests") {
+				testsStarted = true;
+				if (drawingStarted) markBoth();
+				await testsGate;
+			} else if (stage === "drawing") {
+				drawingStarted = true;
+				if (testsStarted) markBoth();
+				await drawingGate;
+			} else if (stage === "picture") {
+				pictureStarted = true;
+			}
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				try {
+					await Promise.race([
+						bothStarted,
+						new Promise<never>((_, reject) => {
+							setTimeout(() => reject(new Error("tests and drawing did not overlap")), 500);
+						}),
+					]);
+					expect(order[0]).toBe("stubs");
+					expect(pictureStarted).toBe(false);
+					expect(testsStarted).toBe(true);
+					expect(drawingStarted).toBe(true);
+					expect(users.get("stubs")).toBe("stored-part-one");
+					expect(users.get("tests")).toContain("----- Parse.hs");
+					expect(users.get("tests")).toContain("----- Solve.hs");
+					expect(users.get("drawing")).toContain("module Solve where");
+					releaseTests();
+					releaseDrawing();
+					const events = parseSse(await response.text());
+					expect(order.at(-1)).toBe("picture");
+					expect(new Set(order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+					expect(users.get("picture")).toBe("stored-part-one");
+					const stages = events.filter((event) => event.event === "stage");
+					expect(stages[0]?.data.stage).toBe("stubs");
+					expect(stages.at(-1)?.data.stage).toBe("picture");
+					expect(stages.map((event) => event.data.stage)).toEqual(
+						expect.arrayContaining(["stubs", "tests", "drawing", "picture"]),
+					);
+					expect(events.at(-1)).toMatchObject({ event: "result", data: { ok: true } });
+					const proposal = events.at(-1)?.data.proposal as {
+						files: { path: string }[];
+						fixtures: { name: string }[];
+					};
+					expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
+					expect(proposal.fixtures.map((fixture) => fixture.name)).toEqual(["example"]);
+				} finally {
+					releaseTests();
+					releaseDrawing();
+				}
+			},
+			{ model },
+		);
+	});
+
+	test("a stub failure skips the later scaffold chats", async () => {
+		const order: string[] = [];
+		const model: ModelComplete = async ({ system }) => {
+			order.push(stageOf(system));
+			throw new Error("The model took too long.");
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
+					status: 200,
+					body: { ok: false, message: "The model took too long." },
+				});
+				expect(order).toEqual(["stubs"]);
+			},
+			{ model },
+		);
+	});
+
+	test("a fixture failure still draws and then pictures the day", async () => {
+		const order: string[] = [];
+		const model: ModelComplete = async ({ system }) => {
+			const stage = stageOf(system);
+			order.push(stage);
+			if (stage === "tests") throw new Error("The model took too long.");
+			return fullScaffold();
+		};
+		await withServer(
+			UNLOCK,
+			recorder().get,
+			async ({ base, store }) => {
+				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				const events = parseSse(await response.text());
+				expect(order[0]).toBe("stubs");
+				expect(order.at(-1)).toBe("picture");
+				expect(new Set(order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "tests")?.data).toMatchObject({
+					ok: false,
+					message: "The model took too long.",
+				});
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "drawing")?.data.ok).toBe(true);
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data.ok).toBe(true);
+				const result = events.find((event) => event.event === "result");
+				expect(result?.data.ok).toBe(true);
+				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: unknown[]; picture: string };
+				expect(proposal.fixtures).toEqual([]);
+				expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
+				expect(proposal.picture).toBe(PNG);
 			},
 			{ model },
 		);
@@ -656,6 +804,24 @@ async function responseBody(response: Response): Promise<Record<string, unknown>
 	const result = parseSse(await response.text()).find((event) => event.event === "result");
 	if (!result) throw new Error("The scaffold stream has no result.");
 	return result.data;
+}
+
+function stageOf(system: string): string {
+	const match = /Stage: (stubs|tests|drawing|picture)/.exec(system);
+	if (!match?.[1]) throw new Error("The scaffold prompt has no stage.");
+	return match[1];
+}
+
+function fullScaffold(): string {
+	return JSON.stringify({
+		files: [
+			{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
+			{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+			{ path: "Draw.js", source: "export function mount() {}\n" },
+		],
+		fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+		picture: PNG,
+	});
 }
 
 function parseSse(text: string): { event: string; data: Record<string, unknown> }[] {

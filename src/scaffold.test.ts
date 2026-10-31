@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { ConsoleStdout, File, OpenFile, WASI } from "@bjorn3/browser_wasi_shim";
+import { stagePrompt } from "./scaffold-accept";
 import { installSample, sampleScope } from "./sample-day";
 import { compileScaffold } from "./scaffold-compile";
 import { databaseFileName, openStore, type Store } from "./store";
@@ -21,6 +22,34 @@ describe("scaffold prompt", () => {
 		expect(prompt).toContain("When the day is a grid");
 		expect(prompt).toContain("When the day is not a grid");
 		expect(prompt).toContain("Do not use the shared grid");
+	});
+
+	test("each stage asks only for its piece", () => {
+		const stubs = stagePrompt("stubs");
+		expect(stubs).toContain("Stage: stubs");
+		expect(stubs).toContain("Write `Parse.hs` and `Solve.hs` only.");
+		expect(stubs).toContain("Do not implement the algorithm");
+		expect(stubs).toContain("Do not invent the official answer");
+		expect(stubs).toContain("Do not quote puzzle prose into committed files");
+		expect(stubs).not.toContain("Stage: tests");
+		expect(stubs).not.toContain("Stage: drawing");
+		expect(stubs).not.toContain("Stage: picture");
+
+		const tests = stagePrompt("tests");
+		expect(tests).toContain("Stage: tests");
+		expect(tests).toContain("An empty array is allowed when the puzzle states no example.");
+		expect(tests).not.toContain("Stage: stubs");
+
+		const drawing = stagePrompt("drawing");
+		expect(drawing).toContain("Stage: drawing");
+		expect(drawing).toContain('import { mountGrid } from "/grid.js"');
+		expect(drawing).toContain("Write `Draw.js` only.");
+		expect(drawing).not.toContain("Stage: picture");
+
+		const picture = stagePrompt("picture");
+		expect(picture).toContain("Stage: picture");
+		expect(picture).toContain("Do not write files.");
+		expect(picture).not.toContain("Stage: drawing");
 	});
 });
 
