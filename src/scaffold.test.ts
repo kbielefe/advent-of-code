@@ -37,7 +37,13 @@ describe("scaffold prompt", () => {
 
 		const tests = stagePrompt("tests");
 		expect(tests).toContain("Stage: tests");
-		expect(tests).toContain("An empty array is allowed when the puzzle states no example.");
+		expect(tests).toContain("An empty array is allowed when the puzzle states no example and no intermediate result.");
+		expect(tests).toContain("same `fixtures` array");
+		expect(tests).toContain("Add a boundary the stated rule determines");
+		expect(tests).toContain('"call"');
+		expect(stubs).toContain("one stub for each intermediate step");
+		expect(stubs).toContain("returns that count");
+		expect(stubs).toContain("keeps every binding already there");
 		expect(tests).not.toContain("Stage: stubs");
 
 		const drawing = stagePrompt("drawing");

@@ -146,7 +146,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(8);
+        expect(version.user_version).toBe(9);
       } finally {
         db.close();
       }
@@ -374,6 +374,44 @@ describe("local store", () => {
       created.close();
       write(file, (store) => {
         expect(store.scaffoldFile("2025/3", "Draw.js")).toMatchObject({ source: "export {}\n", edited: false });
+      });
+    });
+  });
+
+  test("adds a call column to fixtures stored before it existed", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 8;
+        CREATE TABLE scaffold_fixtures (
+          scope TEXT NOT NULL,
+          part INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          input TEXT NOT NULL,
+          expected TEXT NOT NULL,
+          PRIMARY KEY (scope, part, name)
+        ) STRICT;
+      `);
+      created
+        .prepare("INSERT INTO scaffold_fixtures (scope, part, name, input, expected) VALUES ('2025/3', 1, 'example', '1', '0')")
+        .run();
+      created.close();
+      write(file, (store) => {
+        expect(store.scaffoldFixtures("2025/3")).toEqual([
+          { scope: "2025/3", part: 1, name: "example", input: "1", expected: "0" },
+        ]);
+        store.putScaffoldFixture({
+          scope: "2025/3",
+          part: 1,
+          name: "from 11",
+          input: "",
+          expected: "19",
+          call: "rotate 11 (R 8)",
+        });
+        expect(store.scaffoldFixtures("2025/3")).toEqual([
+          { scope: "2025/3", part: 1, name: "example", input: "1", expected: "0" },
+          { scope: "2025/3", part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
+        ]);
       });
     });
   });

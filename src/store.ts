@@ -71,6 +71,8 @@ export type ScaffoldFixture = {
   name: string;
   input: string;
   expected: string;
+  /** A Haskell expression for an intermediate stub. Absent for a full example. */
+  call?: string;
 };
 
 /** The model's layout. Anything else is not a scaffold file. */
@@ -80,7 +82,7 @@ export type ScaffoldPath = (typeof scaffoldPaths)[number];
 const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
 const HUMAN_PATH: ScaffoldPath = "Solve.hs";
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -159,6 +161,7 @@ CREATE TABLE IF NOT EXISTS scaffold_fixtures (
   name TEXT NOT NULL,
   input TEXT NOT NULL,
   expected TEXT NOT NULL,
+  call TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (scope, part, name)
 ) STRICT;
 
@@ -259,6 +262,7 @@ type ScaffoldFixtureRow = {
   name: string;
   input: string;
   expected: string;
+  call: string;
 };
 
 export class Store {
@@ -496,20 +500,21 @@ export class Store {
     if (fixture.name.length === 0) throw new Error("a fixture needs a name");
     this.db
       .prepare(
-        `INSERT INTO scaffold_fixtures (scope, part, name, input, expected)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO scaffold_fixtures (scope, part, name, input, expected, call)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (scope, part, name) DO UPDATE SET
            input = excluded.input,
-           expected = excluded.expected`,
+           expected = excluded.expected,
+           call = excluded.call`,
       )
-      .run(fixture.scope, fixture.part, fixture.name, fixture.input, fixture.expected);
+      .run(fixture.scope, fixture.part, fixture.name, fixture.input, fixture.expected, fixture.call ?? "");
   }
 
   scaffoldFixtures(scope: string): ScaffoldFixture[] {
     assertScope(scope);
     const rows = this.db
       .prepare(
-        `SELECT scope, part, name, input, expected FROM scaffold_fixtures
+        `SELECT scope, part, name, input, expected, call FROM scaffold_fixtures
          WHERE scope = ? ORDER BY part, name`,
       )
       .all(scope) as ScaffoldFixtureRow[];
@@ -656,6 +661,7 @@ export function scaffoldScope(year: number, day: number): string {
 function migrate(db: DatabaseSync): void {
   migrateEdited(db);
   migratePictureMedia(db);
+  migrateFixtureCall(db);
 }
 
 function migrateEdited(db: DatabaseSync): void {
@@ -685,6 +691,17 @@ function migratePictureMedia(db: DatabaseSync): void {
     DROP TABLE pictures;
     ALTER TABLE pictures_next RENAME TO pictures;
   `);
+}
+
+/** Older fixture rows have no call. A full example stores an empty call. */
+function migrateFixtureCall(db: DatabaseSync): void {
+  const table = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scaffold_fixtures'")
+    .get() as { name: string } | undefined;
+  if (!table) return;
+  const columns = db.prepare("PRAGMA table_info(scaffold_fixtures)").all() as { name: string }[];
+  if (columns.some((column) => column.name === "call")) return;
+  db.exec("ALTER TABLE scaffold_fixtures ADD COLUMN call TEXT NOT NULL DEFAULT ''");
 }
 
 function userVersion(db: DatabaseSync): number {
@@ -817,6 +834,7 @@ function toScaffoldFixture(row: ScaffoldFixtureRow): ScaffoldFixture {
     name: row.name,
     input: row.input,
     expected: row.expected,
+    ...(row.call ? { call: row.call } : {}),
   };
 }
 

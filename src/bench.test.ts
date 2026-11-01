@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { compileBench } from "./bench";
-import { executeBench, judgeFixture } from "../public/bench.js";
+import { executeBench, fixtureStdin, judgeFixture } from "../public/bench.js";
 import { highlightHaskell } from "../public/highlight.js";
 import { runStdin } from "../public/wasm-run.js";
 
@@ -38,6 +38,32 @@ describe("day bench compile", () => {
 		expect(driver).toContain("BenchStub.answer");
 		expect(driver).not.toContain("BenchStub.part2");
 		expect(driver).toContain("instance Render [Char]");
+	});
+
+	test("a call fixture is compiled into the driver and selected by its name", () => {
+		let driver = "";
+		const failed = compileBench(
+			"module Parse where\nparse = id\n",
+			"module Solve where\nrotate _ _ = 0\n",
+			(file) => {
+				driver = readFileSync(file, "utf8");
+				return { status: 1, stdout: "", stderr: "stop" };
+			},
+			"answer",
+			[{ name: 'from "11"', call: "rotate 11 (R 8)" }],
+		);
+		expect(failed).toEqual({ ok: false, output: "stop" });
+		expect(driver).toContain("import Parse");
+		expect(driver).toContain("import Solve");
+		expect(driver).toContain(`benchPick "from \\"11\\"" = render ((rotate 11 (R 8)))`);
+		expect(driver).toContain("'\\NUL'");
+		expect(driver).toContain("benchRun source");
+		expect(compileBench("module Parse where\nparse = id\n", "module Solve where\nanswer _ = 0\n", () => {
+			throw new Error("compiler should not run");
+		}, "answer", [{ name: "bad", call: "answer 1" }])).toEqual({
+			ok: false,
+			output: "A fixture call must be one expression.",
+		});
 	});
 
 	test("part 2 compiles a driver that calls part2", () => {
@@ -129,9 +155,35 @@ describe("fixture run", () => {
 			},
 		);
 		expect(seen).toEqual(["1", "9"]);
+		expect(fixtureStdin({ name: "from 11", input: "", call: "rotate 11 (R 8)" })).toBe("\0call:from 11");
+		expect(fixtureStdin({ name: "small", input: "1" })).toBe("1");
 		expect(result.open).toBe("edge");
 		expect(result.answer).toBeNull();
 		expect(result.fixtures[1]).toMatchObject({ actual: "undefined", why: "The stub is still undefined." });
+	});
+
+	test("a call fixture runs under its name and a full example runs under its input", async () => {
+		const seen: string[] = [];
+		await executeBench(
+			{
+				fixtures: [
+					{ name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
+					{ name: "small", input: "1\n", expected: "0" },
+				],
+				official: null,
+				open: null,
+			},
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					return { ok: true, stdout: input.startsWith("\0") ? "19" : "0", stderr: "" };
+				},
+			},
+		);
+		expect(seen).toEqual(["\0call:from 11", "1\n"]);
 	});
 
 	test("a full pass runs the cached official input once", async () => {

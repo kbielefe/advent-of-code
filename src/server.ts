@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileBench, prepareBench } from "./bench";
+import { compileBench, prepareBench, type BenchCall } from "./bench";
 import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadResult, type HttpGet } from "./download";
 import { adjacent, defaultDay, isEventDay } from "./events";
 import {
@@ -17,6 +17,7 @@ import {
   scaffoldRetry,
   scaffoldStages,
   solveParts,
+  storedStubText,
   type ScaffoldProposal,
   type ScaffoldStage,
 } from "./scaffold-accept";
@@ -83,7 +84,7 @@ export type DayState = {
 export type ScaffoldView = {
   parser: string;
   parts: { part: Part; stub: string }[];
-  fixtures: { part: Part; name: string; input: string; expected: string }[];
+  fixtures: { part: Part; name: string; input: string; expected: string; call?: string }[];
   /** The whole Solve.hs module when the day is stored as scaffold files. Null for the older per-part stubs. */
   solve: string | null;
   /** Stored Draw.js, or null when this day has no visualization yet. */
@@ -94,6 +95,7 @@ export type BenchCompile = (input: {
   parser: string;
   stub: string;
   binding?: "answer" | "part2";
+  calls?: BenchCall[];
 }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
 
 export type AppOptions = {
@@ -120,8 +122,8 @@ export function createApp(options: AppOptions): Server {
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
   const compile =
     options.compile ??
-    (async (input: { parser: string; stub: string; binding?: "answer" | "part2" }) =>
-      compileBench(input.parser, input.stub, undefined, input.binding ?? "answer"));
+    (async (input: { parser: string; stub: string; binding?: "answer" | "part2"; calls?: BenchCall[] }) =>
+      compileBench(input.parser, input.stub, undefined, input.binding ?? "answer", input.calls ?? []));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   const imagineFromKey = options.imagineFromKey ?? ((apiKey: string) => xaiImagine({ apiKey }));
   let compiling = false;
@@ -222,12 +224,13 @@ async function handle(
         parser = store.parser(when.year, when.day) ?? "";
         source = posted;
       }
-      const prepared = prepareBench(parser, source, binding);
+      const calls = solveFile ? benchCalls(store, scope, part) : [];
+      const prepared = prepareBench(parser, source, binding, calls);
       if (!prepared.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: prepared.output });
         return;
       }
-      const compiled = await compile({ parser, stub: source, binding });
+      const compiled = await compile({ parser, stub: source, binding, calls });
       if (!compiled.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: compiled.output });
         return;
@@ -500,6 +503,10 @@ async function serveScaffold(
         },
         (stage) => stops.signal(stage, client.signal),
         pictureOf,
+        storedStubText(
+          store.scaffoldFile(scope, "Parse.hs")?.source ?? null,
+          store.scaffoldFile(scope, "Solve.hs")?.source ?? null,
+        ),
       );
       if (!finished.ok) {
         finish(finished.reason, finished.reason === "stopped" ? undefined : finished.message);
@@ -689,6 +696,14 @@ function scaffoldImagine(
   return imagineFromKey(apiKey);
 }
 
+function benchCalls(store: Store, scope: string, part: Part): BenchCall[] {
+  const calls: BenchCall[] = [];
+  for (const fixture of store.scaffoldFixtures(scope)) {
+    if (fixture.part === part && fixture.call) calls.push({ name: fixture.name, call: fixture.call });
+  }
+  return calls;
+}
+
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {
   const scope = scaffoldScope(year, day);
   const parse = store.scaffoldFile(scope, "Parse.hs");
@@ -707,6 +722,7 @@ function scaffoldView(store: Store, year: number, day: number): ScaffoldView | n
         name: fixture.name,
         input: fixture.input,
         expected: fixture.expected,
+        ...(fixture.call ? { call: fixture.call } : {}),
       })),
     };
   }

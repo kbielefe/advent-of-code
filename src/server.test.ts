@@ -261,9 +261,9 @@ describe("workshop server", () => {
 	});
 
 	test("a Solve.hs run compiles the source on screen", async () => {
-		const seen: Array<{ binding?: string; stub: string }> = [];
+		const seen: Array<{ binding?: string; stub: string; calls?: { name: string; call: string }[] }> = [];
 		const compile: BenchCompile = async (input) => {
-			seen.push({ binding: input.binding, stub: input.stub });
+			seen.push({ binding: input.binding, stub: input.stub, calls: input.calls });
 			return { ok: true, wasm: Buffer.from("wasm") };
 		};
 		const http = recorder();
@@ -298,9 +298,29 @@ describe("workshop server", () => {
 					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
 				});
 				expect(seen).toEqual([
-					{ binding: "answer", stub: source },
-					{ binding: "part2", stub: source },
+					{ binding: "answer", stub: source, calls: [] },
+					{ binding: "part2", stub: source, calls: [] },
 				]);
+				store.putScaffoldFixture({
+					scope: "2025/3",
+					part: 1,
+					name: "from 11",
+					input: "",
+					expected: "19",
+					call: "rotate 11 (R 8)",
+				});
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source })).toMatchObject({
+					status: 200,
+					body: { ok: true },
+				});
+				expect(seen[2]).toMatchObject({
+					binding: "answer",
+					calls: [{ name: "from 11", call: "rotate 11 (R 8)" }],
+				});
+				const day = await get(base, "/api/day?year=2025&day=3");
+				expect(day.scaffold).toMatchObject({
+					fixtures: [{ part: 1, name: "from 11", call: "rotate 11 (R 8)", expected: "19" }],
+				});
 				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(source);
 			},
 			{ compile },
@@ -1062,6 +1082,34 @@ describe("workshop server", () => {
 			const day = await get(base, "/api/day");
 			expect(day).toMatchObject({ year: 2025, day: 1, locked: false });
 		});
+	});
+
+	test("a later scaffold shows the stored Solve.hs to the stubs chat only", async () => {
+		const users = new Map<string, string>();
+		const model: ModelComplete = async ({ system, user }) => {
+			users.set(stageOf(system), user);
+			return fullScaffold();
+		};
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Parse.hs",
+				role: "generated",
+				source: "module Parse where\nparse = Input\n",
+			});
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Solve.hs",
+				role: "human",
+				source: "module Solve where\nanswer _ = 4\n",
+			});
+			expect((await post(base, "/api/scaffold", { year: 2025, day: 3 })).body.ok).toBe(true);
+			expect(users.get("stubs")).toContain("answer _ = 4");
+			expect(users.get("stubs")).toContain("The day already has these files.");
+			expect(users.get("picture")).toBe("stored-part-one");
+			expect(users.get("picture")).not.toContain("answer _ = 4");
+		}, { model });
 	});
 });
 

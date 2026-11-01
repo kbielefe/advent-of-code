@@ -6,6 +6,7 @@ import {
 	acceptScaffold,
 	diffScaffold,
 	exportSource,
+	mergedSolve,
 	picturePromptFrom,
 	proposalForStage,
 	proposalFromModel,
@@ -74,12 +75,15 @@ describe("scaffold accept", () => {
 			};
 			expect(acceptScaffold(store, 2025, 3, again)).toEqual({ ok: true });
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Rows");
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+			const kept = store.scaffoldFile("2025/3", "Solve.hs")?.source ?? "";
+			expect(kept).toContain("answer _ = 0");
+			expect(kept).not.toContain("answer _ = 1");
+			expect(kept).toContain("part2 _ = 2");
 			const refreshed = store.scaffoldFile("2025/3", "Export.hs")?.source;
-			expect(refreshed).toBe(exportSource(againParse, "module Solve where\nanswer _ = 0\n"));
+			expect(refreshed).toBe(exportSource(againParse, kept));
 			expect(refreshed).toContain("import qualified Rows as DayParse");
 			expect(refreshed).not.toBe(exported);
-			expect(refreshed).not.toContain('foreign export ccall "part2"');
+			expect(refreshed).toContain('foreign export ccall "part2"');
 		});
 	});
 
@@ -317,6 +321,12 @@ describe("scaffold accept", () => {
 		expect(asked).toContain("part: 1");
 		expect(asked).toContain("name: example");
 		expect(asked).toContain("expected: 0");
+		expect(asked).not.toContain("call:");
+		const withCall = scaffoldRequestText(puzzle, "", {
+			files: [],
+			fixtures: [{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }],
+		});
+		expect(withCall).toContain("call: rotate 11 (R 8)");
 		expect(asked.endsWith("The puzzle follows.\n\npart one")).toBe(true);
 		expect(asked).not.toContain(PNG);
 
@@ -335,6 +345,53 @@ describe("scaffold accept", () => {
 		expect(() => scaffoldRetry({ previous: { files: [{ path: "Export.hs", source: "module Export where\n" }] } })).toThrow(
 			/Export\.hs/,
 		);
+	});
+
+	test("keeps a call fixture and refuses a call that is not one expression", () => {
+		expect(
+			proposalFromModel(
+				JSON.stringify({
+					fixtures: [{ part: 1, name: "from 11", input: "", expected: "19", call: " rotate 11 (R 8) " }],
+				}),
+			).fixtures,
+		).toEqual([{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }]);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "doIt; more" }] })),
+		).toThrow(/one expression/);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "answer 1" }] })),
+		).toThrow(/one expression/);
+	});
+
+	test("appends a new stub and leaves an existing binding", () => {
+		const stored = "module Solve (answer) where\n\nanswer _ = 0\n";
+		const proposed = "module Solve where\nanswer _ = 1\n\npasses :: Int -> Int\npasses _ = 0\n";
+		const merged = mergedSolve(stored, proposed);
+		expect(merged).toContain("answer _ = 0");
+		expect(merged).not.toContain("answer _ = 1");
+		expect(merged).toContain("module Solve (answer, passes) where");
+		expect(merged).toContain("passes :: Int -> Int\npasses _ = 0\n");
+		expect(mergedSolve(stored, stored)).toBe(stored);
+
+		withStore((store) => {
+			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
+			const next: ScaffoldProposal = {
+				...proposal,
+				files: proposal.files.map((file) =>
+					file.path === "Solve.hs" ? { ...file, source: "module Solve where\nanswer _ = 9\npasses _ _ = 0\n" } : file,
+				),
+			};
+			const diff = diffScaffold(store, "2025/3", next);
+			expect(diff.files.find((file) => file.path === "Solve.hs")).toMatchObject({
+				action: "append",
+				note: "New stubs are appended. The rest of Solve.hs stays.",
+			});
+			expect(acceptScaffold(store, 2025, 3, next)).toEqual({ ok: true });
+			const source = store.scaffoldFile("2025/3", "Solve.hs")?.source ?? "";
+			expect(source).toContain("answer _ = 0");
+			expect(source).not.toContain("answer _ = 9");
+			expect(source).toContain("passes _ _ = 0");
+		});
 	});
 
 	test("rejects a model file the app writes itself", () => {

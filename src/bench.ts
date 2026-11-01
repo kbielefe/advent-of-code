@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isFixtureExpression } from "./scaffold-accept";
 
 const MODULE_NAME = /^[A-Z][A-Za-z0-9_']*(?:\.[A-Z][A-Za-z0-9_']*)*$/;
 
@@ -15,10 +16,18 @@ export type CompileOutcome = { ok: true; wasm: Buffer } | { ok: false; output: s
 
 export type BenchBinding = "answer" | "part2";
 
+/** One intermediate fixture. The driver evaluates `call` when stdin names it. */
+export type BenchCall = { name: string; call: string };
+
 type CommandResult = { status: number | null; stdout: string; stderr: string };
 
 /** Turn the stored parser and one stub into files haskell/compile can mount together. */
-export function prepareBench(parser: string, stub: string, binding: BenchBinding = "answer"): PreparedBench {
+export function prepareBench(
+  parser: string,
+  stub: string,
+  binding: BenchBinding = "answer",
+  calls: BenchCall[] = [],
+): PreparedBench {
   if (parser.trim() === "") return { ok: false, output: "This day has no parser." };
   if (stub.trim() === "") return { ok: false, output: "The stub is empty." };
 
@@ -32,6 +41,9 @@ export function prepareBench(parser: string, stub: string, binding: BenchBinding
   if (parserModule.name === stubModule.name) {
     return { ok: false, output: "The parser and the stub must be different modules." };
   }
+  if (calls.some((item) => !isFixtureExpression(item.call))) {
+    return { ok: false, output: "A fixture call must be one expression." };
+  }
 
   return {
     ok: true,
@@ -39,7 +51,7 @@ export function prepareBench(parser: string, stub: string, binding: BenchBinding
     files: [
       { path: modulePath(parserModule.name), source: parserModule.source },
       { path: modulePath(stubModule.name), source: stubModule.source },
-      { path: "Main.hs", source: driverSource(parserModule.name, stubModule.name, binding) },
+      { path: "Main.hs", source: driverSource(parserModule.name, stubModule.name, binding, calls) },
     ],
   };
 }
@@ -53,9 +65,10 @@ export function compileBench(
   stub: string,
   compile?: (file: string) => CommandResult,
   binding: BenchBinding = "answer",
+  calls: BenchCall[] = [],
 ): CompileOutcome {
   const run = compile ?? podmanCompile;
-  const prepared = prepareBench(parser, stub, binding);
+  const prepared = prepareBench(parser, stub, binding, calls);
   if (!prepared.ok) return prepared;
 
   const dir = mkdtempSync(join(tmpdir(), "aoc-bench-"));
@@ -81,13 +94,24 @@ export function compileBench(
   }
 }
 
-export function driverSource(parserModule: string, stubModule: string, binding: BenchBinding = "answer"): string {
+export function driverSource(
+  parserModule: string,
+  stubModule: string,
+  binding: BenchBinding = "answer",
+  calls: BenchCall[] = [],
+): string {
+  const open = calls.length === 0 ? "" : `import ${parserModule}\nimport ${stubModule}\n`;
+  const body =
+    calls.length === 0
+      ? `putStr (render (BenchStub.${binding} (BenchParser.parse source)))`
+      : "putStr (benchRun source)";
+  const pick = calls.length === 0 ? "" : `\n${callDriver(binding, calls)}`;
   return `{-# LANGUAGE FlexibleInstances #-}
 module Main where
 
 import qualified ${parserModule} as BenchParser
 import qualified ${stubModule} as BenchStub
-
+${open}
 class Render a where
   render :: a -> String
 
@@ -107,8 +131,34 @@ instance Render [Char] where
 main :: IO ()
 main = do
   source <- getContents
-  putStr (render (BenchStub.${binding} (BenchParser.parse source)))
+  ${body}
+${pick}`;
+}
+
+/** Dispatch for a call fixture. Stdin is a NUL, then "call:", then the fixture name. */
+function callDriver(binding: BenchBinding, calls: BenchCall[]): string {
+  const equations = calls
+    .map((item) => `benchPick ${haskellString(item.name)} = render ((${item.call}))`)
+    .join("\n");
+  return `-- A call fixture starts with a NUL, then "call:", then its name. Anything else is the puzzle text.
+benchRun :: String -> String
+benchRun ('\\NUL':'c':'a':'l':'l':':':rest) = benchPick (takeWhile (/= '\\n') rest)
+benchRun source = render (BenchStub.${binding} (BenchParser.parse source))
+
+benchPick :: String -> String
+${equations}
+benchPick other = other
 `;
+}
+
+function haskellString(value: string): string {
+  let out = '"';
+  for (const char of value) {
+    if (char === "\\") out += "\\\\";
+    else if (char === '"') out += '\\"';
+    else out += char;
+  }
+  return `${out}"`;
 }
 
 function ensureModule(

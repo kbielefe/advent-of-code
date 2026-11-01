@@ -1,3 +1,9 @@
+/** Stdin for one fixture. A call is a leading NUL, then "call:", then the name. */
+export function fixtureStdin(fixture) {
+	if (typeof fixture.call === "string" && fixture.call !== "") return `\0call:${fixture.name}`;
+	return fixture.input;
+}
+
 /** Compare one wasm run with a fixture. A crash on undefined is the stub, not a value. */
 export function judgeFixture(expected, run) {
 	const stdout = run.stdout.trimEnd();
@@ -35,7 +41,7 @@ export async function executeBench(spec, io) {
 
 	const fixtures = [];
 	for (const fixture of spec.fixtures) {
-		const run = await io.execute(compiled.wasm, fixture.input);
+		const run = await io.execute(compiled.wasm, fixtureStdin(fixture));
 		fixtures.push({ name: fixture.name, ...judgeFixture(fixture.expected, run) });
 	}
 

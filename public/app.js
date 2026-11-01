@@ -852,7 +852,7 @@ function testCases(doc, fixtures, officialInput, result, picked, running) {
 			field(doc, "Expected", fixture.expected, ""),
 			field(doc, "Actual", judged?.actual ?? "Not run", judged ? (judged.ok ? "mark-pass" : "mark-fail") : ""),
 		);
-		body.append(field(doc, "Input", fixture.input, ""), compare);
+		body.append(field(doc, fixture.call ? "Call" : "Input", fixture.call || fixture.input, ""), compare);
 		if (judged && !judged.ok && judged.why) {
 			const why = doc.createElement("p");
 			why.className = "fixture-why";
@@ -1038,7 +1038,8 @@ function renderReview(doc, review, acceptDisabled, feedback = "") {
 	fixtureList.id = "scaffold-fixtures";
 	for (const fixture of review.diff?.fixtures ?? []) {
 		const item = doc.createElement("li");
-		item.textContent = `Part ${fixture.part} · ${fixture.name} · expected ${fixture.expected}`;
+		const via = fixture.call ? ` · ${fixture.call}` : "";
+		item.textContent = `Part ${fixture.part} · ${fixture.name}${via} · expected ${fixture.expected}`;
 		fixtureList.append(item);
 	}
 	if ((review.diff?.fixtures ?? []).length === 0) {
@@ -1098,6 +1099,7 @@ function fileLabel(action) {
 	if (action === "add") return "new";
 	if (action === "replace") return "replace";
 	if (action === "keep") return "left as it is";
+	if (action === "append") return "appended";
 	if (action === "blocked") return "edited";
 	return "unchanged";
 }
@@ -1707,6 +1709,7 @@ function boot(doc) {
 				name: fixture.name,
 				input: fixture.input,
 				expected: fixture.expected,
+				...(fixture.call ? { call: fixture.call } : {}),
 			}));
 		const payload = {};
 		const note = feedbackNote.trim();
@@ -2216,6 +2219,7 @@ function snapshotProposal(proposal) {
 			name: fixture.name,
 			input: fixture.input,
 			expected: fixture.expected,
+			...(fixture.call ? { call: fixture.call } : {}),
 		})),
 		picture: proposal.picture ?? null,
 	};

@@ -31,7 +31,7 @@ haskell/compile haskell/answer/Answer.hs
 
 ## Scaffold
 
-A day's Haskell and its drawing live in `advent.db`. The files are generated `Parse.hs`, `Draw.js`, and `Export.hs`, and the human's `Solve.hs`. Fixtures are rows in that database. This layout is not committed.
+A day's Haskell and its drawing live in `advent.db`. The files are generated `Parse.hs`, `Draw.js`, and `Export.hs`, and the human's `Solve.hs`. Fixtures are rows in that database. A fixture is a full example, or a call to an intermediate stub. Both sit in the same list. A later scaffold appends a new stub and leaves a binding that is already in `Solve.hs`. This layout is not committed.
 
 A compile writes those files to a temporary directory and `haskell/compile` mounts that directory. The directory is removed when the compile finishes. The instructions for the model are `src/scaffold-prompt.md`. The sample day is not a puzzle. Its scope is `sample`, and it compiles with the same Podman image.
 

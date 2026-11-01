@@ -691,6 +691,15 @@ describe("workshop page", () => {
 		const input = walk(panel).find((node) => node.className === "case-input");
 		expect(input?.open).toBeFalsy();
 		expect(walk(panel).find((node) => node.dataset.selectAll === "cases")?.checked).toBe(true);
+		render(page, {
+			...day,
+			scaffold: {
+				...scaffold,
+				fixtures: [...scaffold.fixtures, { part: 1 as const, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }],
+			},
+		});
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Call")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "rotate 11 (R 8)")).toBe(true);
 
 		render(page, day, { picked: { 1: { fixtures: { edge: false }, official: false } } });
 		const again = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
@@ -737,7 +746,10 @@ describe("workshop page", () => {
 					proposal: { picture: "abc" },
 					diff: {
 						refusal: "Parse.hs has been edited, so this scaffold was not written.",
-						fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+						fixtures: [
+						{ part: 1, name: "example", input: "1\n", expected: "0" },
+						{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
+					],
 						files: [
 							{
 								path: "Parse.hs",
@@ -763,6 +775,9 @@ describe("workshop page", () => {
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 · example · expected 0")).toBe(
 			true,
 		);
+		expect(
+			walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 · from 11 · rotate 11 (R 8) · expected 19"),
+		).toBe(true);
 		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
 		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
 		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
