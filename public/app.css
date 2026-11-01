@@ -7,6 +7,9 @@
 	--color-card: #fffdf8;
 	--color-ink: #2c2416;
 	--color-muted: #6b5e4e;
+	--color-code-keyword: #226338;
+	--color-code-string: #6e4512;
+	--color-selection: color-mix(in srgb, var(--color-christmas-gold) 40%, transparent);
 	--color-line: #eadcc0;
 	--shadow: 0 18px 50px rgba(125, 36, 28, 0.1);
 	--header-height: 4.75rem;
@@ -1061,6 +1064,7 @@ main.is-picturing .thinking-stage.is-active .thinking {
 .stub-highlight {
 	position: absolute;
 	inset: 0;
+	z-index: 1;
 	pointer-events: none;
 	color: var(--color-ink);
 }
@@ -1075,7 +1079,7 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 .stub-input::selection {
-	background: var(--color-christmas-gold);
+	background: var(--color-selection);
 	color: transparent;
 }
 
@@ -1084,12 +1088,16 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 .kw {
-	color: var(--color-christmas-green);
+	color: var(--color-code-keyword);
 	font-weight: 600;
 }
 
 .hole {
 	color: var(--color-christmas-red);
+}
+
+.string {
+	color: var(--color-code-string);
 }
 
 .comment {
