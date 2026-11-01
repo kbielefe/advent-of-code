@@ -14,7 +14,7 @@ Do not implement the algorithm. Leave each stub as a body that typechecks, such 
 
 Do not invent the official answer. Do not put a guessed answer in a stub, in a fixture, or anywhere else. A fixture's expected value is one the puzzle states for that example. If the puzzle does not state it, leave it out.
 
-Do not quote puzzle prose into committed files. Puzzle prose stays in the database. Do not copy the story, the wording of an example, or the page text into `Parse.hs`, `Solve.hs`, `Draw.js`, or any file that would be committed. The files you write are stored in the database. They are not committed.
+Do not quote puzzle prose into committed files. Puzzle prose stays in the database. Do not copy the story, the wording of an example, or the page text into `Parse.hs`, `Solve.hs`, `Draw.js`, or any file that would be committed. The files you write are stored in the database. They are not committed. That ban is for source files. The picture prompt may quote a short label, a number, or a few lines written on an object.
 
 Fixtures are database rows: a name, the example input, and the expected output. Do not put fixtures in source files.
 
@@ -62,10 +62,10 @@ The grid rules above apply. The workshop calls `mount(root, { sample })` with ma
 
 Stage: picture
 
-Write one prompt for a single square photograph of this day's scenario. Do not draw puzzle prose. Do not write files. Do not return image bytes.
+Write one prompt for a single square photograph of this day's scenario. The photograph shows the objects the puzzle names, with the short text and the numbers written on them. Copy a label, a reading, a line on a note, or a count into the prompt in the words and digits the puzzle uses. When that writing is a long list, quote the first few lines and say the list continues. The photograph shows that writing, sharp enough to read. A note, a sign, or a display the puzzle writes on is not blank. Do not paste a paragraph of the story as a caption. Do not write files. Do not return image bytes.
 
 Reply with `{ "prompt": "..." }`.
 
-The prompt is four to six sentences of prose for one photograph, in this order. Open with the subject: what it is, the form it is in, what holds or supports it, and the setting. Then the details that fill the frame: each key element by name, the material and the count, and the camera angle. Then the art direction: the color fields and two or three props, each named. Then the light: the source, its direction, how hard it is, what the highlights and shadows look like, and an exposure bright enough to read the subject. Then the color: the subject's colors and the background colors as separate fields. Then the composition: the crop, what the frame cuts off, what stays sharp, and the same camera angle in the same words. One scene. The frame is square.
+The prompt is four to six sentences of prose for one photograph, in this order. Open with the subject: what it is, the form it is in, what holds or supports it, and the setting. Then the details that fill the frame: each key element by name, the material and the count, the short text or numbers on it, and the camera angle. Then the art direction: the color fields and two or three props, each named. Then the light: the source, its direction, how hard it is, what the highlights and shadows look like, and an exposure bright enough to read the subject and the writing on it. Then the color: the subject's colors and the background colors as separate fields. Then the composition: the crop, what the frame cuts off, what stays sharp, and the same camera angle in the same words. One scene. The frame is square.
 
-Describe the material you want to see. Pair a count with the object it counts. Name each object as what it is. When two objects could be confused, name the feature that makes it that one. State a texture once, on the surface it belongs to.
+Describe the material you want to see. Pair a count with the object it counts. Name each object as what it is. When two objects could be confused, name the feature that makes it that one. State a texture once, on the surface it belongs to. When an object carries writing, quote that short text or those numbers in the prompt.
