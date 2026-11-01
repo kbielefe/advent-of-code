@@ -288,6 +288,7 @@ export function render(doc, state, session = {}) {
 	}
 
 	const panel = doc.getElementById("panel");
+	const keptParser = parserChrome(panel);
 	panel.className = state.locked ? "card" : "bench-panel";
 	parkDrawing(doc);
 	panel.replaceChildren();
@@ -299,6 +300,7 @@ export function render(doc, state, session = {}) {
 		panel.append(countdown);
 	} else {
 		panel.append(dayPage(doc, state, session, scaffold, running));
+		restoreParserChrome(panel, keptParser);
 	}
 
 	if (session.keepNotice !== true) {
@@ -701,6 +703,41 @@ function parserStrip(doc, source) {
 	parser.innerHTML = highlightHaskell(parserText);
 	strip.append(summary, parser);
 	return strip;
+}
+
+/** The dragged height and open state of Parser and types, read before a redraw replaces the panel. */
+function parserChrome(root) {
+	const found = findParser(root);
+	const height = found?.node?.style?.height;
+	return { height: typeof height === "string" ? height : "", open: found?.open === true };
+}
+
+function restoreParserChrome(root, kept) {
+	if (!kept || (kept.height === "" && kept.open !== true)) return;
+	const found = findParser(root);
+	if (!found) return;
+	if (kept.height !== "" && found.node.style) found.node.style.height = kept.height;
+	if (kept.open === true && found.strip) found.strip.open = true;
+}
+
+function findParser(root) {
+	function walk(node, strip) {
+		if (!node) return null;
+		const nextStrip = isParserStrip(node) ? node : strip;
+		if (node.id === "parser") return { node, strip: nextStrip, open: nextStrip?.open === true };
+		const children = node.children;
+		if (!children) return null;
+		for (const child of children) {
+			const found = walk(child, nextStrip);
+			if (found) return found;
+		}
+		return null;
+	}
+	return walk(root, null);
+}
+
+function isParserStrip(node) {
+	return typeof node.className === "string" && node.className.split(/\s+/).includes("parser-strip");
 }
 
 function caseSelection(saved, fixtures, hasInput) {

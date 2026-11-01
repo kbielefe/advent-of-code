@@ -517,6 +517,16 @@ describe("workshop page", () => {
 		expect(find(page, "tab-2")?.disabled).toBe(true);
 		expect(find(page, "tab-1")?.disabled).toBe(false);
 		expect(fixtures(page)).toEqual(["small", "edge"]);
+
+		const parser = find(page, "parser");
+		const strip = walk(page.getElementById("panel")).find((node) => node.className === "parser-strip");
+		expect(parser).toBeDefined();
+		expect(strip).toBeDefined();
+		parser!.style.height = "320px";
+		strip!.open = true;
+		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
+		expect(find(page, "parser")?.style.height).toBe("320px");
+		expect(walk(page.getElementById("panel")).find((node) => node.className === "parser-strip")?.open).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(true);
 		expect(find(page, "copy-answer")).toBeUndefined();
 	});
@@ -1336,6 +1346,7 @@ type Node = {
 	value: string;
 	innerHTML: string;
 	dataset: Record<string, string>;
+	style: { height: string };
 	open?: boolean;
 	checked?: boolean;
 	indeterminate?: boolean;
@@ -1361,6 +1372,7 @@ function fakeDocument() {
 			value: "",
 			innerHTML: "",
 			dataset: {},
+			style: { height: "" },
 			alt: "",
 			src: "",
 			children: [],

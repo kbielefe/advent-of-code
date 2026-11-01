@@ -938,10 +938,13 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 .parser-strip pre {
-	max-height: 7.5rem;
-	padding: 0.35rem 0 0;
+	height: 7.5rem;
+	min-height: 4.5rem;
+	padding: 0.35rem 0.15rem 0.7rem;
 	color: var(--color-muted);
 	background: transparent;
+	resize: vertical;
+	scrollbar-gutter: stable;
 }
 
 .stub-card,
