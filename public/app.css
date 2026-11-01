@@ -842,6 +842,51 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	margin: 0;
 }
 
+.hoogle-search {
+	display: flex;
+	align-items: stretch;
+	margin: 0;
+	border: 2px solid var(--color-line);
+	border-radius: 0.7rem;
+	background: #fff;
+	overflow: hidden;
+}
+
+.hoogle-search input {
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+	margin: 0;
+	padding: 0.45rem 0.65rem;
+	border: 0;
+	appearance: none;
+	background: transparent;
+	color: var(--color-ink);
+	caret-color: var(--color-christmas-red);
+	font: inherit;
+	font-size: var(--text-meta);
+}
+
+.hoogle-search input::placeholder {
+	color: var(--color-muted);
+	opacity: 1;
+}
+
+.hoogle-search button {
+	display: grid;
+	place-items: center;
+	margin: 0;
+	padding: 0 0.7rem;
+	border: 0;
+	background: transparent;
+	color: var(--color-christmas-green);
+	cursor: pointer;
+}
+
+.hoogle-search button:hover {
+	background: #f3ecdf;
+}
+
 .puzzle-reading {
 	display: flex;
 	flex-direction: column;

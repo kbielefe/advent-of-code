@@ -323,6 +323,7 @@ describe("workshop page", () => {
 		const columns = walk(page.getElementById("panel")).find((node) => node.className === "day-columns");
 		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
 		expect(columns?.children[1]?.children[0]?.id).toBe("puzzle-title");
+		expect(find(page, "hoogle")).toBeUndefined();
 	});
 
 	test("a successful scaffold does not open the prompt", async () => {
@@ -650,9 +651,21 @@ describe("workshop page", () => {
 		const rail = columns?.children[0];
 		const work = columns?.children[1];
 		const cases = columns?.children[2];
-		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "part-tabs", "rail-actions"]);
+		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "part-tabs", "hoogle-search", "rail-actions"]);
 		expect(rail?.children[1]?.children.map((node) => node.textContent)).toEqual(["Part 1", "Part 2", "Visualization"]);
-		expect(rail?.children[2]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
+		const hoogle = rail?.children[2] as Node & { action: string; method: string; target: string; rel: string };
+		expect(hoogle?.action).toBe("https://hoogle.haskell.org/");
+		expect(hoogle?.method).toBe("get");
+		expect(hoogle?.target).toBe("_blank");
+		expect(hoogle?.rel).toBe("noopener noreferrer");
+		const query = find(page, "hoogle") as (Node & { name: string; placeholder: string; required: boolean }) | undefined;
+		expect(query?.tag).toBe("input");
+		expect(query?.type).toBe("search");
+		expect(query?.name).toBe("hoogle");
+		expect(query?.placeholder).toBe("Hoogle");
+		expect(query?.required).toBe(true);
+		expect(hoogle?.children.some((node) => node.type === "submit")).toBe(true);
+		expect(rail?.children[3]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(work?.children.map((node) => node.className ?? node.id)).toEqual([
 			"puzzle-title",

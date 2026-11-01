@@ -335,7 +335,7 @@ describe("xAI model", () => {
 });
 
 describe("xAI image", () => {
-	test("asks for a square 1k low still and returns the image bytes", async () => {
+	test("asks for a square 1k medium still and returns the image bytes", async () => {
 		spans.reset();
 		const calls: { url: string; init: RequestInit }[] = [];
 		const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
@@ -356,7 +356,7 @@ describe("xAI image", () => {
 			prompt: "A quiet courtyard.",
 			aspect_ratio: "1:1",
 			resolution: "1k",
-			quality: "low",
+			quality: "medium",
 			response_format: "b64_json",
 			n: 1,
 		});

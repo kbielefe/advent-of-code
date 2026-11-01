@@ -289,6 +289,7 @@ export function render(doc, state, session = {}) {
 
 	const panel = doc.getElementById("panel");
 	const keptParser = parserChrome(panel);
+	const hoogle = readHoogle(doc);
 	panel.className = state.locked ? "card" : "bench-panel";
 	parkDrawing(doc);
 	panel.replaceChildren();
@@ -301,6 +302,7 @@ export function render(doc, state, session = {}) {
 	} else {
 		panel.append(dayPage(doc, state, session, scaffold, running));
 		restoreParserChrome(panel, keptParser);
+		restoreHoogle(doc, hoogle);
 	}
 
 	if (session.keepNotice !== true) {
@@ -594,6 +596,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	const part = selectedPart(scaffold, session);
 	const view = session.view === "drawing" ? "drawing" : "part";
 	rail.append(partTabs(doc, scaffold, part, running, view));
+	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
@@ -619,6 +622,57 @@ function railActions(doc) {
 	const actions = doc.createElement("div");
 	actions.className = "rail-actions";
 	return actions;
+}
+
+/** A Hoogle query under the day menu. The form opens the result in a new window. */
+function hoogleSearch(doc) {
+	const form = doc.createElement("form");
+	form.className = "hoogle-search";
+	form.action = "https://hoogle.haskell.org/";
+	form.method = "get";
+	form.target = "_blank";
+	form.rel = "noopener noreferrer";
+	const field = doc.createElement("input");
+	field.id = "hoogle";
+	field.name = "hoogle";
+	field.type = "search";
+	field.placeholder = "Hoogle";
+	field.required = true;
+	field.autocomplete = "off";
+	field.spellcheck = false;
+	field.setAttribute?.("aria-label", "Search Hoogle");
+	const button = doc.createElement("button");
+	button.type = "submit";
+	button.setAttribute?.("aria-label", "Search Hoogle");
+	const icon = doc.createElement("i");
+	icon.className = "bi bi-search";
+	icon.setAttribute?.("aria-hidden", "true");
+	button.append(icon);
+	form.append(field, button);
+	return form;
+}
+
+function readHoogle(doc) {
+	const field = doc.getElementById("hoogle");
+	if (!field) return null;
+	return {
+		value: typeof field.value === "string" ? field.value : "",
+		focused: doc.activeElement === field,
+		start: field.selectionStart,
+		end: field.selectionEnd,
+	};
+}
+
+function restoreHoogle(doc, draft) {
+	if (!draft) return;
+	const field = doc.getElementById("hoogle");
+	if (!field) return;
+	if (draft.value !== "") field.value = draft.value;
+	if (!draft.focused || typeof field.focus !== "function") return;
+	field.focus();
+	if (typeof draft.start !== "number" || typeof draft.end !== "number") return;
+	field.selectionStart = draft.start;
+	field.selectionEnd = draft.end;
 }
 
 function downloadButtons(doc, state, running) {

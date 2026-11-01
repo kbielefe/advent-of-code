@@ -214,7 +214,7 @@ export function xaiModel(options: {
 }
 
 /**
- * One square 1k low still from a prompt.
+ * One square 1k medium still from a prompt.
  * The bytes come back as base64 because a hosted URL expires.
  */
 export function xaiImagine(options: {
@@ -257,7 +257,7 @@ export function xaiImagine(options: {
                 prompt,
                 aspect_ratio: "1:1",
                 resolution: "1k",
-                quality: "low",
+                quality: "medium",
                 response_format: "b64_json",
                 n: 1,
               }),

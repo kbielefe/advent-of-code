@@ -62,7 +62,7 @@ export type Picture = {
   bytes: Buffer;
 };
 
-/** A stored still has to fit. A 1k low JPEG is well under this. */
+/** A stored still has to fit. A 1k medium JPEG is well under this. */
 export const PICTURE_LIMIT = 2 * 1024 * 1024;
 
 export type ScaffoldFixture = {

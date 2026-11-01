@@ -355,7 +355,7 @@ export function solveParts(source: string): Part[] {
   return parts;
 }
 
-/** PNG or JPEG bytes from a base64 still. A 1k low image has to fit. */
+/** PNG or JPEG bytes from a base64 still. A 1k medium image has to fit. */
 export function imageBytes(picture: string): Buffer {
   const trimmed = picture.trim().replace(/^data:image\/(?:png|jpe?g);base64,/i, "").replace(/\s/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) throw new Error("The picture must be an image.");
