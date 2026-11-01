@@ -152,6 +152,24 @@ describe("fixture run", () => {
 		expect(result).toMatchObject({ reason: "pass", answer: "42", open: "small" });
 	});
 
+	test("an unchecked official input is left for later", async () => {
+		const seen: string[] = [];
+		const result = await executeBench(
+			{ fixtures: [{ name: "small", input: "1", expected: "2" }], official: "40", open: null, runOfficial: false },
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					return { ok: true, stdout: "2", stderr: "" };
+				},
+			},
+		);
+		expect(seen).toEqual(["1"]);
+		expect(result).toMatchObject({ reason: "ready", answer: null });
+	});
+
 	test("a full pass without an official input does not invent an answer", async () => {
 		const seen: string[] = [];
 		const result = await executeBench(

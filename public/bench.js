@@ -45,6 +45,9 @@ export async function executeBench(spec, io) {
 	if (failed) {
 		return { ok: true, reason: "fixtures", output: "", fixtures, open, answer: null };
 	}
+	if (spec.runOfficial === false) {
+		return { ok: true, reason: "ready", output: "", fixtures, open, answer: null };
+	}
 	if (spec.official === null || spec.official === undefined) {
 		return { ok: true, reason: "no-input", output: "", fixtures, open, answer: null };
 	}

@@ -260,6 +260,7 @@ export function render(doc, state, session = {}) {
 	doc.getElementById("year-label").textContent = String(state.year);
 	const note = doc.getElementById("note");
 	note.textContent = state.locked ? `Unlocks ${state.unlocksAt}` : "";
+	note.hidden = note.textContent === "";
 
 	const running = session.running === true;
 	const prev = doc.getElementById("prev");
@@ -281,13 +282,13 @@ export function render(doc, state, session = {}) {
 	}
 	const main = doc.querySelector?.("main");
 	if (main?.classList) {
-		main.classList.toggle("bench-open", scaffold !== null);
+		main.classList.toggle("bench-open", !state.locked);
 		main.classList.toggle("is-scaffolding", session.scaffolding === true);
 		main.classList.toggle("is-picturing", session.picturing === true);
 	}
 
 	const panel = doc.getElementById("panel");
-	panel.className = scaffold ? "bench-panel" : "card";
+	panel.className = state.locked ? "card" : "bench-panel";
 	parkDrawing(doc);
 	panel.replaceChildren();
 	if (state.locked) {
@@ -296,63 +297,8 @@ export function render(doc, state, session = {}) {
 		const left = Date.parse(state.unlocksAt) - Date.parse(state.now);
 		countdown.textContent = left > 0 ? `Unlocks in ${formatRemaining(left)}` : "Unlocks soon";
 		panel.append(countdown);
-	}
-
-	const buttons = [];
-	if (state.canDownloadPart1) buttons.push(action(doc, "Download part 1", "page", 1));
-	if (state.canDownloadPart2) buttons.push(action(doc, "Download part 2", "page", 2));
-	if (state.canDownloadInput) buttons.push(action(doc, "Download input", "input"));
-	if (!state.locked && state.part1 !== null) {
-		buttons.push(scaffoldButton(doc, session.scaffolding === true, scaffold !== null));
-	}
-	if (buttons.length > 0) {
-		const actions = doc.createElement("div");
-		actions.className = "actions";
-		for (const button of buttons) {
-			if (button.dataset.target) button.disabled = running;
-		}
-		actions.append(...buttons);
-		panel.append(actions);
-	}
-
-	const picture =
-		!state.locked && state.part1 !== null
-			? scenarioPicture(doc, state.picture, {
-					busy: session.picturing === true,
-					disabled: pictureRedoDisabled(session),
-				})
-			: null;
-
-	if (!scaffold) {
-		if (picture) panel.append(picture);
-		if (session.review) {
-			panel.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
-		}
-		if (session.scaffolding !== true) {
-			const reading = puzzleReading(doc, state, null);
-			if (reading) panel.append(reading);
-			if (state.input != null) panel.append(inputReading(doc, state.input));
-		}
-		if (!state.locked && session.scaffolding !== true) {
-			const empty = doc.createElement("p");
-			empty.id = "no-scaffold";
-			empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
-			panel.append(empty);
-		}
 	} else {
-		const part = selectedPart(scaffold, session);
-		panel.append(partTabs(doc, scaffold, part, running));
-		const band = doc.createElement("div");
-		band.className = "puzzle-band";
-		const reading = puzzleReading(doc, state, part);
-		if (picture) band.append(picture);
-		if (reading) band.append(reading);
-		if (picture || reading) panel.append(band);
-		if (state.input != null) panel.append(inputReading(doc, state.input));
-		if (session.review) {
-			panel.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
-		}
-		panel.append(renderBench(doc, scaffold, session, part));
+		panel.append(dayPage(doc, state, session, scaffold, running));
 	}
 
 	if (session.keepNotice !== true) {
@@ -362,6 +308,7 @@ export function render(doc, state, session = {}) {
 	if (typeof session.onDrawing === "function") {
 		session.onDrawing(drawingSource(session.review, state.scaffold?.drawing));
 	}
+	syncPictureBox(doc);
 }
 
 export function createSessionPrompt(doc) {
@@ -474,35 +421,98 @@ function pictureRedoDisabled(session) {
 	return session.picturing === true || session.scaffolding === true || session.accepting === true || session.running === true;
 }
 
-function scenarioPicture(doc, picture, redo) {
+function scenarioPicture(doc, picture) {
 	const block = doc.createElement("div");
 	block.className = "scenario";
 	const hasPicture = typeof picture === "string" && picture.length > 0;
+	const image = doc.createElement("img");
 	if (hasPicture) {
-		const image = doc.createElement("img");
 		image.id = "scenario-picture";
 		image.alt = "Scenario picture";
 		image.src = pictureSrc(picture);
-		block.append(image);
 	} else {
-		const image = doc.createElement("img");
 		image.id = "scenario-placeholder";
 		image.alt = "Elves preparing a puzzle";
 		image.src = "/scenario-placeholder.jpg";
-		block.append(image);
 	}
-	if (redo) {
-		const button = doc.createElement("button");
-		button.id = "picture-redo";
-		button.type = "button";
-		button.className = redo.busy ? "action is-working" : "action";
-		button.dataset.picture = "redo";
-		button.disabled = redo.disabled === true;
-		button.textContent = pictureLabel(hasPicture, redo.busy === true);
-		if (redo.busy) button.setAttribute?.("aria-busy", "true");
-		block.append(button);
-	}
+	const magnify = doc.createElement("button");
+	magnify.id = "picture-magnify";
+	magnify.type = "button";
+	magnify.className = "picture-magnify";
+	magnify.setAttribute?.("aria-label", "Enlarge the picture");
+	const mark = doc.createElement("span");
+	mark.className = "picture-magnify-mark";
+	mark.setAttribute?.("aria-hidden", "true");
+	const icon = doc.createElement("i");
+	icon.className = "bi bi-search";
+	mark.append(icon);
+	magnify.append(image, mark);
+	block.append(magnify);
 	return block;
+}
+
+/** Open the scenario still in the shadowbox. A missing picture leaves it closed. */
+export function openPictureBox(doc) {
+	const source = pictureSource(doc);
+	const box = doc.getElementById("picture-box");
+	if (!source || !box || !source.src) return;
+	const image = pictureBoxImage(doc, box);
+	image.src = source.src;
+	image.alt = source.alt || "Scenario picture";
+	if (!box.open) box.showModal?.();
+}
+
+function pictureBoxImage(doc, box) {
+	const found = doc.getElementById("picture-box-image");
+	if (found) return found;
+	const image = doc.createElement("img");
+	image.id = "picture-box-image";
+	box.append(image);
+	return image;
+}
+
+/** Keep an open shadowbox on the current still. Close it when the still is gone. */
+export function syncPictureBox(doc) {
+	const box = doc.getElementById("picture-box");
+	if (!box?.open) return;
+	const source = pictureSource(doc);
+	const image = doc.getElementById("picture-box-image");
+	if (!source || !image || !source.src) {
+		box.close?.();
+		return;
+	}
+	if (image.src !== source.src) image.src = source.src;
+	image.alt = source.alt || "Scenario picture";
+}
+
+function pictureSource(doc) {
+	return doc.getElementById("scenario-picture") ?? doc.getElementById("scenario-placeholder");
+}
+
+function pictureButton(doc, hasPicture, redo) {
+	const button = doc.createElement("button");
+	button.id = "picture-redo";
+	button.type = "button";
+	button.className = redo.rail ? "rail-item" : redo.busy ? "action is-working" : "action";
+	button.dataset.picture = "redo";
+	button.disabled = redo.disabled === true;
+	button.textContent = pictureLabel(hasPicture, redo.busy === true);
+	if (redo.busy) button.setAttribute?.("aria-busy", "true");
+	return button;
+}
+
+function visualizationPane(doc, source) {
+	const pane = doc.createElement("section");
+	pane.id = "viz-pane";
+	pane.className = "viz-pane";
+	pane.append(drawingSlot(doc));
+	if (source === "") {
+		const empty = doc.createElement("p");
+		empty.className = "viz-empty";
+		empty.textContent = "This day has no visualization yet.";
+		pane.append(empty);
+	}
+	return pane;
 }
 
 export function pictureSrc(picture) {
@@ -510,42 +520,122 @@ export function pictureSrc(picture) {
 	return `data:${mime};base64,${picture}`;
 }
 
-function pictureLabel(hasPicture, busy) {
-	if (busy) return hasPicture ? "Redoing" : "Making the picture";
-	return hasPicture ? "Redo" : "Make the picture";
+/** The name after "Day N:" in the part 1 article. Part 2's heading is not a day name. */
+export function puzzleTitle(html) {
+	if (typeof html !== "string") return "";
+	const match = /<h2\b[^>]*>([\s\S]*?)<\/h2>/i.exec(html);
+	if (!match) return "";
+	const text = decodeTitle(match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+	const named = /Day\s+\d+\s*:\s*(.+)$/i.exec(text.replace(/^---\s*/, "").replace(/\s*---$/, "").trim());
+	if (!named) return "";
+	return named[1].replace(/\s*---$/, "").trim();
 }
 
-function renderBench(doc, scaffold, session, part = selectedPart(scaffold, session)) {
+function decodeTitle(value) {
+	return value
+		.replace(/&nbsp;/gi, " ")
+		.replace(/&quot;/gi, '"')
+		.replace(/&#39;|&apos;/gi, "'")
+		.replace(/&lt;/gi, "<")
+		.replace(/&gt;/gi, ">")
+		.replace(/&amp;/gi, "&");
+}
+
+function pictureLabel(hasPicture, busy) {
+	if (busy) return hasPicture ? "Regenerating" : "Making the picture";
+	return hasPicture ? "Regenerate picture" : "Make the picture";
+}
+
+function dayPage(doc, state, session, scaffold, running) {
+	const columns = doc.createElement("div");
+	columns.className = "day-columns";
+	const rail = doc.createElement("aside");
+	rail.className = "day-rail";
+	const work = doc.createElement("div");
+	work.className = "day-work";
+	const hasPicture = typeof state.picture === "string" && state.picture.length > 0;
+	const pictureRedo = {
+		busy: session.picturing === true,
+		disabled: pictureRedoDisabled(session),
+	};
+	const picture = state.part1 !== null ? scenarioPicture(doc, state.picture) : null;
+	if (picture) rail.append(picture);
+	const title = puzzleTitle(state.part1Html);
+	if (title !== "") {
+		const heading = doc.createElement("h2");
+		heading.id = "puzzle-title";
+		heading.className = "puzzle-title";
+		heading.textContent = title;
+		work.append(heading);
+	}
+
+	if (!scaffold) {
+		const actions = railActions(doc);
+		for (const button of downloadButtons(doc, state, running)) actions.append(button);
+		if (state.part1 !== null) actions.append(scaffoldButton(doc, session.scaffolding === true, false));
+		if (picture) actions.append(pictureButton(doc, hasPicture, pictureRedo));
+		if (actions.children.length > 0) rail.append(actions);
+		if (session.review) work.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
+		if (session.scaffolding !== true) {
+			const reading = puzzleReading(doc, state, null);
+			if (reading) work.append(reading);
+			if (state.input != null) work.append(inputReading(doc, state.input));
+			const empty = doc.createElement("p");
+			empty.id = "no-scaffold";
+			empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
+			work.append(empty);
+		}
+		columns.append(rail, work);
+		return columns;
+	}
+
+	const part = selectedPart(scaffold, session);
+	const view = session.view === "drawing" ? "drawing" : "part";
+	rail.append(partTabs(doc, scaffold, part, running, view));
+	const actions = railActions(doc);
+	for (const button of downloadButtons(doc, state, running)) actions.append(button);
+	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
+	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
+	rail.append(actions);
+	if (view === "drawing") {
+		work.append(visualizationPane(doc, drawingSource(session.review, state.scaffold?.drawing)));
+	} else {
+		work.append(solveCard(doc, scaffold, session, part));
+	}
+	const reading = puzzleReading(doc, state, part, "description");
+	if (reading) work.append(reading);
+	work.append(parserStrip(doc, scaffold.parser));
+	if (session.review) work.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
+	const cases = doc.createElement("aside");
+	cases.className = "day-cases";
+	cases.append(casePane(doc, scaffold, session, part, state.input ?? null));
+	columns.append(rail, work, cases);
+	return columns;
+}
+
+function railActions(doc) {
+	const actions = doc.createElement("div");
+	actions.className = "rail-actions";
+	return actions;
+}
+
+function downloadButtons(doc, state, running) {
+	const buttons = [];
+	if (state.canDownloadPart1) buttons.push(action(doc, "Download part 1", "page", 1));
+	if (state.canDownloadPart2) buttons.push(action(doc, "Download part 2", "page", 2));
+	if (state.canDownloadInput) buttons.push(action(doc, "Download input", "input"));
+	for (const button of buttons) button.disabled = running;
+	return buttons;
+}
+
+function solveCard(doc, scaffold, session, part) {
 	const running = session.running === true;
 	const shared = typeof scaffold.solve === "string";
 	const stub = shared
 		? (typeof session.solve === "string" ? session.solve : scaffold.solve)
 		: (session.stubs?.[part] ?? scaffold.parts.find((item) => item.part === part)?.stub ?? "");
-	const result = session.results?.[part] ?? null;
-	const fixtures = scaffold.fixtures.filter((fixture) => fixture.part === part);
-	const openName = result?.open ?? session.open?.[part] ?? fixtures[0]?.name ?? null;
-
-	const stack = doc.createElement("div");
-	stack.className = "bench-stack";
-
-	const grid = doc.createElement("div");
-	grid.className = "bench";
-
-	const code = doc.createElement("div");
-	code.className = "bench-code";
-	const strip = doc.createElement("section");
-	strip.className = "parser-strip";
-	const stripLabel = doc.createElement("p");
-	stripLabel.textContent = "Parser and types · read only";
-	const parser = doc.createElement("pre");
-	parser.id = "parser";
-	const parserText = scaffold.parser.trim() === "" ? "The parser is not in the store yet." : scaffold.parser;
-	parser.innerHTML = highlightHaskell(parserText);
-	strip.append(stripLabel, parser);
-	code.append(strip);
-
 	const stubCard = doc.createElement("section");
-	stubCard.className = "stub-card";
+	stubCard.className = "stub-card is-focus";
 	const head = doc.createElement("div");
 	head.className = "stub-head";
 	const stubHeading = doc.createElement("h2");
@@ -577,10 +667,14 @@ function renderBench(doc, scaffold, session, part = selectedPart(scaffold, sessi
 	input.setAttribute?.("aria-label", shared ? "Solve.hs" : "Answer stub");
 	editor.append(highlight, input);
 	stubCard.append(head, editor);
-	code.append(stubCard);
+	return stubCard;
+}
 
-	const side = doc.createElement("div");
-	side.className = "bench-side";
+function casePane(doc, scaffold, session, part, officialInput) {
+	const running = session.running === true;
+	const result = session.results?.[part] ?? null;
+	const fixtures = scaffold.fixtures.filter((fixture) => fixture.part === part);
+	const picked = caseSelection(session.picked?.[part], fixtures, officialInput != null);
 	if (result?.reason === "compile") {
 		const error = doc.createElement("section");
 		error.className = "compile-error";
@@ -591,14 +685,28 @@ function renderBench(doc, scaffold, session, part = selectedPart(scaffold, sessi
 		pre.id = "compile-error";
 		pre.textContent = result.output || "The compile failed.";
 		error.append(heading, pre);
-		side.append(error);
-	} else {
-		side.append(fixtureColumn(doc, fixtures, result, openName, running));
+		return error;
 	}
+	return testCases(doc, fixtures, officialInput, result, picked, running);
+}
 
-	grid.append(code, side);
-	stack.append(grid);
-	return stack;
+function parserStrip(doc, source) {
+	const strip = doc.createElement("details");
+	strip.className = "parser-strip";
+	const summary = doc.createElement("summary");
+	summary.textContent = "Parser and types · read only";
+	const parser = doc.createElement("pre");
+	parser.id = "parser";
+	const parserText = source.trim() === "" ? "The parser is not in the store yet." : source;
+	parser.innerHTML = highlightHaskell(parserText);
+	strip.append(summary, parser);
+	return strip;
+}
+
+function caseSelection(saved, fixtures, hasInput) {
+	const chosen = {};
+	for (const fixture of fixtures) chosen[fixture.name] = saved?.fixtures?.[fixture.name] !== false;
+	return { fixtures: chosen, official: Boolean(hasInput) && saved?.official !== false };
 }
 
 function partTab(doc, part, selected, scaffolded, running) {
@@ -609,71 +717,150 @@ function partTab(doc, part, selected, scaffolded, running) {
 	button.textContent = `Part ${part}`;
 	button.disabled = running || !scaffolded;
 	button.setAttribute?.("role", "tab");
-	button.setAttribute?.("aria-selected", part === selected ? "true" : "false");
+	button.setAttribute?.("aria-selected", selected ? "true" : "false");
 	if (!scaffolded) button.setAttribute?.("aria-disabled", "true");
 	return button;
 }
 
-function fixtureColumn(doc, fixtures, result, openName, running) {
-	const column = doc.createElement("div");
-	column.className = "bench-fixtures";
+function testCases(doc, fixtures, officialInput, result, picked, running) {
+	const section = doc.createElement("section");
+	section.className = "test-cases";
+	const heading = doc.createElement("h2");
+	heading.textContent = "test cases";
+	section.append(heading);
+	const hasInput = officialInput != null;
+	const flags = fixtures.map((fixture) => picked.fixtures[fixture.name] === true);
+	if (hasInput) flags.push(picked.official === true);
+	const on = flags.filter(Boolean).length;
+	const selectable = flags.length;
+	const select = doc.createElement("label");
+	select.className = "case-check select-all";
+	const all = doc.createElement("input");
+	all.type = "checkbox";
+	all.dataset.selectAll = "cases";
+	all.checked = selectable > 0 && on === selectable;
+	all.indeterminate = on > 0 && on < selectable;
+	all.disabled = running || selectable === 0;
+	const selectText = doc.createElement("span");
+	selectText.textContent = "Select all";
+	select.append(all, selectText);
+	section.append(select);
 	if (fixtures.length === 0) {
 		const empty = doc.createElement("p");
 		empty.className = "example-empty";
 		empty.textContent = "This part has no examples.";
-		column.append(empty);
-	} else {
-		const choice = doc.createElement("div");
-		choice.className = "example-choice";
-		choice.setAttribute?.("role", "tablist");
-		choice.setAttribute?.("aria-label", "Examples");
-		for (const fixture of fixtures) {
-			const judged = result?.fixtures?.find((item) => item.name === fixture.name);
-			const button = doc.createElement("button");
-			button.type = "button";
-			button.dataset.fixture = fixture.name;
-			button.disabled = running;
-			button.setAttribute?.("role", "tab");
-			button.setAttribute?.("aria-selected", fixture.name === openName ? "true" : "false");
-			if (fixture.name === openName) button.setAttribute?.("aria-current", "true");
-			const name = doc.createElement("span");
-			name.textContent = fixture.name;
-			const mark = doc.createElement("span");
-			if (judged?.ok === true) {
-				mark.className = "mark-pass";
-				mark.textContent = "pass";
-			} else if (judged?.ok === false) {
-				mark.className = "mark-fail";
-				mark.textContent = "fail";
-			}
-			button.append(name, mark);
-			choice.append(button);
-		}
-		column.append(choice);
-
-		const fixture = fixtures.find((item) => item.name === openName) ?? fixtures[0];
+		section.append(empty);
+	}
+	for (const fixture of fixtures) {
 		const judged = result?.fixtures?.find((item) => item.name === fixture.name);
-		const card = doc.createElement("section");
-		card.className = "fixture-case";
-		const heading = doc.createElement("h2");
-		heading.textContent = fixture.name;
+		const body = doc.createElement("div");
+		body.className = "test-case-body";
 		const compare = doc.createElement("div");
 		compare.className = "example-compare";
 		compare.append(
 			field(doc, "Expected", fixture.expected, ""),
 			field(doc, "Actual", judged?.actual ?? "Not run", judged ? (judged.ok ? "mark-pass" : "mark-fail") : ""),
 		);
-		card.append(heading, field(doc, "Input", fixture.input, ""), compare);
+		body.append(field(doc, "Input", fixture.input, ""), compare);
 		if (judged && !judged.ok && judged.why) {
 			const why = doc.createElement("p");
 			why.className = "fixture-why";
 			why.textContent = judged.why;
-			card.append(why);
+			body.append(why);
 		}
-		column.append(card);
+		section.append(
+			caseDetails(doc, {
+				name: fixture.name,
+				title: fixture.name,
+				checked: picked.fixtures[fixture.name] === true,
+				disabled: running,
+				mark: judged?.ok === true ? "pass" : judged?.ok === false ? "fail" : "",
+				body,
+			}),
+		);
 	}
-	column.append(officialBlock(doc, result));
-	return column;
+	section.append(officialCase(doc, officialInput, result, picked.official === true, running));
+	return section;
+}
+
+function officialCase(doc, officialInput, result, checked, running) {
+	const hasInput = officialInput != null;
+	const answer = result?.reason === "pass" && typeof result.answer === "string" ? result.answer : null;
+	const body = doc.createElement("div");
+	body.className = "test-case-body";
+	if (hasInput) {
+		const fold = doc.createElement("details");
+		fold.className = "case-input";
+		const summary = doc.createElement("summary");
+		summary.textContent = "Input";
+		const pre = doc.createElement("pre");
+		pre.id = "official-input";
+		pre.textContent = officialInput;
+		fold.append(summary, pre);
+		body.append(fold);
+	}
+	if (answer !== null) {
+		const row = doc.createElement("div");
+		row.className = "official-row";
+		const shown = doc.createElement("p");
+		shown.id = "official-answer";
+		shown.className = "official-answer";
+		shown.textContent = answer;
+		const copy = doc.createElement("button");
+		copy.id = "copy-answer";
+		copy.type = "button";
+		copy.textContent = "Copy";
+		row.append(shown, copy);
+		body.append(row);
+	} else if (result?.reason === "official") {
+		const message = doc.createElement("p");
+		message.className = "fixture-why";
+		message.textContent = result.output || "The official input did not run.";
+		body.append(message);
+	} else if (!hasInput) {
+		const message = doc.createElement("p");
+		message.textContent = "The official input is not downloaded yet.";
+		body.append(message);
+	} else {
+		body.append(field(doc, "Actual", "Not run", ""));
+	}
+	return caseDetails(doc, {
+		name: "official",
+		title: "Official input",
+		checked: hasInput && checked,
+		disabled: running || !hasInput,
+		mark: answer !== null ? "pass" : result?.reason === "official" ? "fail" : "",
+		body,
+	});
+}
+
+function caseDetails(doc, spec) {
+	const details = doc.createElement("details");
+	details.className = "test-case";
+	const summary = doc.createElement("summary");
+	const label = doc.createElement("label");
+	label.className = "case-check";
+	const input = doc.createElement("input");
+	input.type = "checkbox";
+	input.checked = spec.checked === true;
+	input.disabled = spec.disabled === true;
+	input.dataset.case = spec.name;
+	if (spec.name !== "official") input.dataset.fixture = spec.name;
+	const stop = (event) => event.stopPropagation?.();
+	input.addEventListener?.("click", stop);
+	label.addEventListener?.("click", stop);
+	const text = doc.createElement("span");
+	text.textContent = spec.title;
+	label.append(input, text);
+	summary.append(label);
+	if (spec.mark === "pass" || spec.mark === "fail") {
+		const mark = doc.createElement("span");
+		mark.className = spec.mark === "pass" ? "mark-pass" : "mark-fail";
+		mark.textContent = spec.mark;
+		summary.append(mark);
+	}
+	details.append(summary, spec.body);
+	return details;
 }
 
 function field(doc, label, value, mark) {
@@ -686,35 +873,6 @@ function field(doc, label, value, mark) {
 	pre.textContent = value;
 	wrap.append(k, pre);
 	return wrap;
-}
-
-function officialBlock(doc, result) {
-	const held = doc.createElement("section");
-	held.className = "official";
-	const heading = doc.createElement("h2");
-	heading.textContent = "Official input";
-	held.append(heading);
-	if (result?.reason === "pass" && typeof result.answer === "string") {
-		const row = doc.createElement("div");
-		row.className = "official-row";
-		const answer = doc.createElement("p");
-		answer.id = "official-answer";
-		answer.className = "official-answer";
-		answer.textContent = result.answer;
-		const copy = doc.createElement("button");
-		copy.id = "copy-answer";
-		copy.type = "button";
-		copy.textContent = "Copy";
-		row.append(answer, copy);
-		held.append(row);
-		return held;
-	}
-	const message = doc.createElement("p");
-	if (result?.reason === "no-input") message.textContent = "The official input is not downloaded yet.";
-	else if (result?.reason === "official") message.textContent = result.output || "The official input did not run.";
-	else message.textContent = "Shown when every fixture passes.";
-	held.append(message);
-	return held;
 }
 
 function action(doc, label, target, part) {
@@ -731,7 +889,7 @@ function scaffoldButton(doc, scaffolding, again) {
 	const button = doc.createElement("button");
 	button.id = "scaffold-day";
 	button.type = "button";
-	button.className = scaffolding ? "action is-working" : again ? "quiet-action" : "action";
+	button.className = again ? (scaffolding ? "rail-item is-working" : "rail-item") : scaffolding ? "action is-working" : "action";
 	button.dataset.scaffold = "request";
 	button.disabled = scaffolding;
 	button.textContent = scaffolding ? "Scaffolding" : again ? "Scaffold again" : "Scaffold this day";
@@ -954,7 +1112,6 @@ function stored(doc, label, text, html, open) {
 	const heading = doc.createElement("summary");
 	heading.textContent = label;
 	if (typeof html === "string" && html !== "") {
-		block.open = true;
 		const view = doc.createElement("div");
 		view.className = "part-html";
 		view.innerHTML = html;
@@ -967,7 +1124,7 @@ function stored(doc, label, text, html, open) {
 	return block;
 }
 
-function puzzleReading(doc, state, part) {
+function puzzleReading(doc, state, part, mode) {
 	const parts = [];
 	if (state.part1 !== null) parts.push({ n: 1, text: state.part1, html: state.part1Html });
 	if (state.part2 !== null) parts.push({ n: 2, text: state.part2, html: state.part2Html });
@@ -975,7 +1132,8 @@ function puzzleReading(doc, state, part) {
 	if (shown.length === 0) return null;
 	const block = doc.createElement("div");
 	block.className = "puzzle-reading";
-	for (const item of shown) block.append(stored(doc, `Part ${item.n}`, item.text, item.html, true));
+	const named = mode === "description";
+	for (const item of shown) block.append(stored(doc, named ? "description" : `Part ${item.n}`, item.text, item.html, !named));
 	return block;
 }
 
@@ -997,14 +1155,30 @@ function selectedPart(scaffold, session) {
 	return parts.has(session.part) ? session.part : (scaffold.parts[0]?.part ?? 1);
 }
 
-function partTabs(doc, scaffold, part, running) {
+function partTabs(doc, scaffold, part, running, view = "part") {
 	const parts = new Set(scaffold.parts.map((item) => item.part));
 	const tabs = doc.createElement("div");
 	tabs.className = "part-tabs";
 	tabs.setAttribute?.("role", "tablist");
-	tabs.setAttribute?.("aria-label", "Parts");
-	tabs.append(partTab(doc, 1, part, parts.has(1), running), partTab(doc, 2, part, parts.has(2), running));
+	tabs.setAttribute?.("aria-label", "Day");
+	tabs.append(
+		partTab(doc, 1, view === "part" && part === 1, parts.has(1), running),
+		partTab(doc, 2, view === "part" && part === 2, parts.has(2), running),
+		drawingTab(doc, view === "drawing", running),
+	);
 	return tabs;
+}
+
+function drawingTab(doc, selected, running) {
+	const button = doc.createElement("button");
+	button.type = "button";
+	button.id = "tab-drawing";
+	button.dataset.partTab = "drawing";
+	button.textContent = "Visualization";
+	button.disabled = running;
+	button.setAttribute?.("role", "tab");
+	button.setAttribute?.("aria-selected", selected ? "true" : "false");
+	return button;
 }
 
 function parkRun(doc) {
@@ -1020,7 +1194,7 @@ function boot(doc) {
 	let busy = false;
 	let ticking = 0;
 	let saveTimer = 0;
-	const bench = { part: 1, stubs: {}, solve: null, open: {}, results: {}, running: false };
+	const bench = { part: 1, stubs: {}, solve: null, open: {}, results: {}, running: false, picked: {}, view: "part" };
 	let review = null;
 	let scaffolding = false;
 	let accepting = false;
@@ -1060,7 +1234,19 @@ function boot(doc) {
 		true,
 	);
 
+	const pictureBox = doc.getElementById("picture-box");
+	pictureBox?.addEventListener("click", (event) => {
+		if (event.target === pictureBox || event.target?.id === "picture-box-image") pictureBox.close();
+	});
+	doc.getElementById("picture-box-close")?.addEventListener("click", () => {
+		pictureBox?.close();
+	});
+
 	doc.getElementById("panel").addEventListener("click", (event) => {
+		if (event.target.closest?.("#picture-magnify")) {
+			openPictureBox(doc);
+			return;
+		}
 		const redo = event.target.closest?.("[data-picture='redo']");
 		if (redo) {
 			if (redo.disabled || picturing || scaffolding || accepting || bench.running) return;
@@ -1091,15 +1277,11 @@ function boot(doc) {
 		const tab = event.target.closest?.("[data-part-tab]");
 		if (tab) {
 			if (tab.disabled || bench.running) return;
-			bench.part = Number(tab.dataset.partTab);
-			render(doc, state, session());
-			return;
-		}
-		const fixture = event.target.closest?.("[data-fixture]");
-		if (fixture) {
-			if (fixture.disabled || bench.running) return;
-			bench.open[bench.part] = fixture.dataset.fixture;
-			if (bench.results[bench.part]) bench.results[bench.part] = { ...bench.results[bench.part], open: fixture.dataset.fixture };
+			if (tab.dataset.partTab === "drawing") bench.view = "drawing";
+			else {
+				bench.view = "part";
+				bench.part = Number(tab.dataset.partTab);
+			}
 			render(doc, state, session());
 			return;
 		}
@@ -1110,6 +1292,30 @@ function boot(doc) {
 			part: button.dataset.part ? Number(button.dataset.part) : undefined,
 		};
 		void beginDownload(target);
+	});
+
+	doc.getElementById("panel").addEventListener("change", (event) => {
+		const input = event.target;
+		if (!input?.dataset || bench.running || !state?.scaffold) return;
+		const part = bench.part;
+		const fixtures = state.scaffold.fixtures.filter((item) => item.part === part);
+		const hasInput = state.input != null;
+		if (!bench.picked[part]) bench.picked[part] = { fixtures: {} };
+		const saved = bench.picked[part];
+		if (!saved.fixtures) saved.fixtures = {};
+		if (input.dataset.selectAll) {
+			const on = input.checked === true;
+			for (const fixture of fixtures) saved.fixtures[fixture.name] = on;
+			if (hasInput) saved.official = on;
+			paintSession();
+			return;
+		}
+		if (!input.dataset.case) return;
+		if (input.dataset.case === "official") {
+			if (!hasInput) return;
+			saved.official = input.checked === true;
+		} else saved.fixtures[input.dataset.case] = input.checked === true;
+		paintSession();
 	});
 
 	doc.getElementById("panel").addEventListener("input", (event) => {
@@ -1194,6 +1400,8 @@ function boot(doc) {
 			solve: bench.solve,
 			open: bench.open,
 			results: bench.results,
+			picked: bench.picked,
+			view: bench.view,
 			review,
 			feedback: feedbackNote,
 			scaffolding,
@@ -1223,7 +1431,7 @@ function boot(doc) {
 		if (!preview || !hold) return;
 		const parent = slot ?? hold;
 		if (preview.parentElement !== parent) parent.append(preview);
-		hold.hidden = Boolean(slot) || source === "";
+		hold.hidden = true;
 		if (source === "") {
 			drawingToken += 1;
 			drawingShown = "";
@@ -1233,7 +1441,7 @@ function boot(doc) {
 			preview.replaceChildren();
 			return;
 		}
-		preview.hidden = false;
+		preview.hidden = !slot;
 		if (source === drawingShown && (preview.childElementCount > 0 || drawingLoading)) return;
 		const token = ++drawingToken;
 		drawingShown = source;
@@ -1706,6 +1914,8 @@ function boot(doc) {
 			? (typeof bench.solve === "string" ? bench.solve : state.scaffold.solve)
 			: (bench.stubs[part] ?? "");
 		const fixtures = state.scaffold.fixtures.filter((fixture) => fixture.part === part);
+		const picked = caseSelection(bench.picked[part], fixtures, state.input != null);
+		const selected = fixtures.filter((fixture) => picked.fixtures[fixture.name]);
 		bench.running = true;
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "run";
@@ -1714,7 +1924,7 @@ function boot(doc) {
 		render(doc, state, session());
 		try {
 			const outcome = await executeBench(
-				{ fixtures, official: state.input, open: bench.open[part] ?? null },
+				{ fixtures: selected, official: state.input ?? null, runOfficial: picked.official, open: bench.open[part] ?? null },
 				{
 					compile: () =>
 						postJson("/api/run", {
@@ -1774,6 +1984,8 @@ function boot(doc) {
 			bench.solve = null;
 			bench.open = {};
 			bench.results = {};
+			bench.picked = {};
+			bench.view = "part";
 			bench.running = false;
 		}
 		render(doc, state, session());

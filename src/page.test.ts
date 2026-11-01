@@ -24,7 +24,10 @@ import {
 	runScaffold,
 	scaffoldCount,
 	scaffoldLabel,
+	openPictureBox,
 	pictureSrc,
+	puzzleTitle,
+	syncPictureBox,
 	THINKING_LIMIT,
 } from "../public/app.js";
 
@@ -167,10 +170,14 @@ describe("workshop page", () => {
 		expect(find(page, "scenario-picture")?.src).toBe("data:image/jpeg;base64,/9j/still");
 		expect(pictureSrc("abc")).toBe("data:image/png;base64,abc");
 		expect(find(page, "scenario-empty")).toBeUndefined();
-		expect(find(page, "picture-redo")?.textContent).toBe("Redo");
+		expect(find(page, "picture-redo")?.textContent).toBe("Regenerate picture");
 		expect(find(page, "picture-redo")?.disabled).toBe(false);
+		const magnify = find(page, "picture-magnify");
+		expect(magnify?.tag).toBe("button");
+		expect(magnify?.children.some((node) => node.id === "scenario-picture")).toBe(true);
+		expect(walk(magnify ?? null).some((node) => node.className === "bi bi-search")).toBe(true);
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false, picture: "abc" }, { picturing: true });
-		expect(find(page, "picture-redo")?.textContent).toBe("Redoing");
+		expect(find(page, "picture-redo")?.textContent).toBe("Regenerating");
 		expect(find(page, "picture-redo")?.disabled).toBe(true);
 	});
 
@@ -183,6 +190,7 @@ describe("workshop page", () => {
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false });
 		expect(find(page, "scenario-placeholder")?.alt).toBe("Elves preparing a puzzle");
 		expect(find(page, "scenario-placeholder")?.src).toBe("/scenario-placeholder.jpg");
+		expect(find(page, "picture-magnify")?.tag).toBe("button");
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { picturing: true });
 		expect(find(page, "picture-redo")?.textContent).toBe("Making the picture");
@@ -200,7 +208,51 @@ describe("workshop page", () => {
 			picture: "abc",
 		});
 		expect(find(page, "scenario-picture")).toBeUndefined();
+		expect(find(page, "picture-magnify")).toBeUndefined();
 		expect(find(page, "scenario-empty")).toBeUndefined();
+	});
+
+	test("the magnifier opens the picture in a shadowbox and closes when the still is gone", () => {
+		const image = { id: "", src: "", alt: "" };
+		const box = {
+			open: false,
+			children: [] as unknown[],
+			append(node: unknown) {
+				this.children.push(node);
+			},
+			showModal() {
+				this.open = true;
+			},
+			close() {
+				this.open = false;
+			},
+		};
+		let source: { src: string; alt: string } | null = { src: "data:image/png;base64,abc", alt: "Scenario picture" };
+		const doc = {
+			getElementById(id: string) {
+				if (id === "picture-box") return box;
+				if (id === "picture-box-image") return image.id === "" ? null : image;
+				if (id === "scenario-picture") return source;
+				return null;
+			},
+			createElement() {
+				return image;
+			},
+		};
+		openPictureBox(doc);
+		expect(box.open).toBe(true);
+		expect(image.id).toBe("picture-box-image");
+		expect(image.src).toBe("data:image/png;base64,abc");
+		expect(image.alt).toBe("Scenario picture");
+		source = { src: "data:image/jpeg;base64,/9j/still", alt: "Scenario picture" };
+		syncPictureBox(doc);
+		expect(image.src).toBe("data:image/jpeg;base64,/9j/still");
+		expect(box.open).toBe(true);
+		source = null;
+		syncPictureBox(doc);
+		expect(box.open).toBe(false);
+		openPictureBox(doc);
+		expect(box.open).toBe(false);
 	});
 
 	test("before unlock the page has a countdown and no download", () => {
@@ -247,6 +299,30 @@ describe("workshop page", () => {
 		expect(view?.innerHTML).not.toContain("site header");
 		expect(view?.innerHTML).not.toContain("<script");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent?.includes("site header"))).toBe(false);
+		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
+		expect(page.getElementById("title")?.textContent).toBe("December 3");
+	});
+
+	test("the puzzle title is the day name under the date navigation", () => {
+		expect(puzzleTitle(`<article><h2>--- Day 1: Secret Entrance ---</h2><p>Go.</p></article>`)).toBe("Secret Entrance");
+		expect(puzzleTitle(`<h2>--- Day 3: Widgets ---</h2>`)).toBe("Widgets");
+		expect(puzzleTitle(`<h2 id="part2">--- Part Two ---</h2>`)).toBe("");
+		expect(puzzleTitle(`<h2>Day 4: <em>A &amp; B</em></h2>`)).toBe("A & B");
+		expect(puzzleTitle("no heading")).toBe("");
+		expect(puzzleTitle(null)).toBe("");
+		const page = fakeDocument();
+		render(page, {
+			...unlocked,
+			part1: "raw",
+			part1Html: `<article class="day-desc"><h2>--- Day 1: Secret Entrance ---</h2><p>Go.</p></article>`,
+			canDownloadPart1: false,
+		});
+		expect(page.getElementById("title")?.textContent).toBe("December 3");
+		expect(page.getElementById("prev")?.id).toBe("prev");
+		expect(find(page, "puzzle-title")?.textContent).toBe("Secret Entrance");
+		const columns = walk(page.getElementById("panel")).find((node) => node.className === "day-columns");
+		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
+		expect(columns?.children[1]?.children[0]?.id).toBe("puzzle-title");
 	});
 
 	test("a successful scaffold does not open the prompt", async () => {
@@ -469,10 +545,11 @@ describe("workshop page", () => {
 		expect(view?.innerHTML).toContain("Count the widgets.");
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "1\n2\n3\n")).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(false);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
+		expect(find(page, "picture-redo")?.className).toBe("rail-item");
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold again");
-		expect(find(page, "scaffold-day")?.className).toBe("quiet-action");
+		expect(find(page, "scaffold-day")?.className).toBe("rail-item");
 		render(page, day, { part: 2 });
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
@@ -524,7 +601,7 @@ describe("workshop page", () => {
 		});
 		expect(find(page, "copy-answer")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "The stub is still undefined.")).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.className === "fixture-case" && walk(node).some((child) => child.textContent === "edge"))).toBe(
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "test-case" && walk(node).some((child) => child.textContent === "edge"))).toBe(
 			true,
 		);
 
@@ -542,6 +619,81 @@ describe("workshop page", () => {
 		});
 		expect(find(page, "official-answer")?.textContent).toBe("42");
 		expect(find(page, "copy-answer")?.textContent).toBe("Copy");
+	});
+
+	test("a scaffolded day puts the picture and parts on the left, the editor in the middle, and the cases on the right", () => {
+		const page = fakeDocument();
+		const day = {
+			...unlocked,
+			part1: "raw",
+			part1Html: `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2><p>Count the widgets.</p></article>`,
+			input: "1\n2\n3\n",
+			canDownloadPart1: false,
+			canDownloadInput: false,
+			scaffold,
+		};
+		render(page, day);
+		const panel = page.getElementById("panel");
+		expect(page.getElementById("title")?.textContent).toBe("December 3");
+		const columns = walk(panel).find((node) => node.className === "day-columns");
+		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work", "day-cases"]);
+		const rail = columns?.children[0];
+		const work = columns?.children[1];
+		const cases = columns?.children[2];
+		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "part-tabs", "rail-actions"]);
+		expect(rail?.children[1]?.children.map((node) => node.textContent)).toEqual(["Part 1", "Part 2", "Visualization"]);
+		expect(rail?.children[2]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
+		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
+		expect(work?.children.map((node) => node.className ?? node.id)).toEqual([
+			"puzzle-title",
+			"stub-card is-focus",
+			"puzzle-reading",
+			"parser-strip",
+		]);
+		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
+		expect(walk(work ?? null).find((node) => node.className === "stored")?.children[0]?.textContent).toBe("description");
+		expect(walk(work ?? null).find((node) => node.className === "stored")?.open).toBeFalsy();
+		expect(walk(work ?? null).find((node) => node.className === "parser-strip")?.open).toBeFalsy();
+		expect(walk(cases ?? null).some((node) => node.textContent === "test cases")).toBe(true);
+		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(false);
+		expect(walk(panel).some((node) => node.className === "example-choice")).toBe(false);
+		expect(walk(panel).some((node) => node.className === "day-menu")).toBe(false);
+		expect(find(page, "tab-drawing")?.textContent).toBe("Visualization");
+		const boxes = walk(panel).filter((node) => node.dataset.case);
+		expect(boxes.map((node) => [node.dataset.case, node.checked])).toEqual([
+			["small", true],
+			["edge", true],
+			["official", true],
+		]);
+		const input = walk(panel).find((node) => node.className === "case-input");
+		expect(input?.open).toBeFalsy();
+		expect(walk(panel).find((node) => node.dataset.selectAll === "cases")?.checked).toBe(true);
+
+		render(page, day, { picked: { 1: { fixtures: { edge: false }, official: false } } });
+		const again = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
+		expect(again.map((node) => [node.dataset.case, node.checked])).toEqual([
+			["small", true],
+			["edge", false],
+			["official", false],
+		]);
+		const selectAll = walk(page.getElementById("panel")).find((node) => node.dataset.selectAll === "cases");
+		expect(selectAll?.checked).toBe(false);
+		expect(selectAll?.indeterminate).toBe(true);
+
+		render(page, { ...day, scaffold: { ...scaffold, drawing: "export function mount() { return 1; }\n" } }, { view: "drawing" });
+		expect(find(page, "viz-pane")).toBeDefined();
+		expect(find(page, "draw-preview-slot")).toBeDefined();
+		expect(find(page, "stub")).toBeUndefined();
+		expect(page.getElementById("title")?.textContent).toBe("December 3");
+		const drawn = walk(page.getElementById("panel")).find((node) => node.className === "day-columns");
+		expect(drawn?.children[1]?.children.map((node) => node.className)).toEqual([
+			"puzzle-title",
+			"viz-pane",
+			"puzzle-reading",
+			"parser-strip",
+		]);
+		expect(walk(drawn?.children[2] ?? null).some((node) => node.textContent === "test cases")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "This day has no visualization yet.")).toBe(false);
 	});
 
 	test("a stubbed scaffold diff is on the page, including a refused write", () => {
@@ -1184,6 +1336,9 @@ type Node = {
 	value: string;
 	innerHTML: string;
 	dataset: Record<string, string>;
+	open?: boolean;
+	checked?: boolean;
+	indeterminate?: boolean;
 	alt: string;
 	src: string;
 	children: Node[];

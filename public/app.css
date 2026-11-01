@@ -163,11 +163,11 @@ main {
 	z-index: 1;
 	width: min(52rem, calc(100% - 2rem));
 	margin: 0 auto;
-	padding: 1.25rem 0 2.75rem;
+	padding: 0.65rem 0 2.75rem;
 }
 
 main.bench-open {
-	width: min(76rem, calc(100% - 2rem));
+	width: min(92rem, calc(100% - 2rem));
 }
 
 .hero {
@@ -191,11 +191,16 @@ h1 {
 }
 
 .year-note {
-	margin: 0.2rem 0 0;
+	margin: 0;
 	color: var(--color-muted);
 	font-size: var(--text-meta);
 	font-weight: 400;
 	line-height: 1.4;
+}
+
+#note:empty,
+#note[hidden] {
+	display: none;
 }
 
 .dialog-actions button,
@@ -224,7 +229,7 @@ h1 {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.6rem;
-	margin: 1.25rem 0 0.5rem;
+	margin: 0.75rem 0 0;
 }
 
 .quiet-action {
@@ -368,6 +373,37 @@ h1 {
 	min-width: 0;
 }
 
+.picture-magnify {
+	position: relative;
+	display: block;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 0.75rem;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: zoom-in;
+}
+
+.picture-magnify-mark {
+	position: absolute;
+	right: 0.45rem;
+	bottom: 0.45rem;
+	display: grid;
+	place-items: center;
+	width: 2.1rem;
+	height: 2.1rem;
+	border: 2px solid var(--color-christmas-gold);
+	border-radius: 999px;
+	background: var(--color-christmas-red);
+	color: #fff;
+	font-size: 1rem;
+	line-height: 1;
+	pointer-events: none;
+}
+
 #scaffold-picture,
 #scenario-picture,
 #scenario-placeholder {
@@ -384,15 +420,6 @@ h1 {
 #scenario-placeholder {
 	aspect-ratio: 3 / 2;
 	object-fit: cover;
-}
-
-.puzzle-band .scenario img {
-	width: 100%;
-}
-
-.puzzle-band #scenario-picture {
-	max-height: 18rem;
-	object-fit: contain;
 }
 
 .scenario .action {
@@ -723,28 +750,96 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 .bench-panel {
+	padding: 0;
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+}
+
+.day-columns {
+	display: grid;
+	grid-template-columns: 14.5rem minmax(0, 1fr);
+	gap: 1.25rem;
+	align-items: start;
+	margin-top: 1.15rem;
+}
+
+.day-columns:has(.day-cases) {
+	grid-template-columns: 14.5rem minmax(0, 1fr) minmax(16rem, 22rem);
+}
+
+.day-rail,
+.day-work,
+.day-cases {
 	display: flex;
 	flex-direction: column;
-	gap: 0;
+	gap: 0.85rem;
+	min-width: 0;
+}
+
+.day-rail .scenario img,
+.day-rail #scenario-picture,
+.day-rail #scenario-placeholder {
+	width: 100%;
+	aspect-ratio: 1;
+	height: auto;
+	max-height: none;
+	margin: 0;
+	object-fit: cover;
+}
+
+.puzzle-title {
+	margin: 0;
+	color: var(--color-christmas-red);
+	font-family: var(--font-display);
+	font-size: clamp(1.7rem, 3vw, 2.5rem);
+	font-weight: 700;
+	line-height: 1.05;
+	text-wrap: balance;
+}
+
+.rail-actions {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 0.45rem;
+}
+
+.rail-actions .action {
+	width: 100%;
+}
+
+.rail-item {
+	appearance: none;
+	width: 100%;
+	margin: 0;
+	padding: 0.55rem 0.75rem;
+	border: 0;
+	border-radius: 0.55rem;
+	background: transparent;
+	color: var(--color-ink);
+	font-family: inherit;
+	font-size: 0.95rem;
+	font-weight: 600;
+	line-height: 1.3;
+	text-align: left;
+	cursor: pointer;
+}
+
+.rail-item:hover:not(:disabled) {
+	background: #f3ecdf;
+}
+
+.rail-item:disabled {
+	opacity: 0.55;
+	cursor: wait;
 }
 
 .part-tabs {
 	display: flex;
+	flex-direction: column;
 	gap: 0.35rem;
-	margin-top: 1.25rem;
-}
-
-.puzzle-band {
-	display: grid;
-	grid-template-columns: minmax(0, 18rem) minmax(0, 68ch);
-	justify-content: start;
-	gap: 1.5rem;
-	align-items: start;
-	margin-top: 0.85rem;
-}
-
-.puzzle-band:not(:has(.scenario)) {
-	grid-template-columns: minmax(0, 68ch);
+	margin: 0;
 }
 
 .puzzle-reading {
@@ -754,39 +849,34 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	min-width: 0;
 }
 
-.puzzle-band .part-html {
-	max-height: 22rem;
-}
-
-.input-reading {
-	margin-top: 0.85rem;
-}
-
 .input-reading pre {
 	max-height: 16rem;
 }
 
-.bench-stack {
-	margin-top: 1.5rem;
-}
-
 .part-tabs button {
 	appearance: none;
+	width: 100%;
 	margin: 0;
-	padding: 0.55rem 1.15rem;
-	border: 1px solid var(--color-line);
-	border-radius: 0.7rem 0.7rem 0 0;
-	background: #f3ecdf;
-	color: var(--color-muted);
+	padding: 0.55rem 0.75rem;
+	border: 0;
+	border-radius: 0.55rem;
+	background: transparent;
+	color: var(--color-ink);
 	font-family: inherit;
 	font-size: 0.95rem;
 	font-weight: 600;
+	line-height: 1.3;
+	text-align: left;
 	cursor: pointer;
 }
 
+.part-tabs button:hover:not(:disabled, [aria-selected="true"]) {
+	background: #f3ecdf;
+}
+
 .part-tabs button[aria-selected="true"] {
-	background: var(--color-card);
-	color: var(--color-ink);
+	background: var(--color-christmas-green);
+	color: #fff;
 }
 
 .part-tabs button:disabled {
@@ -811,6 +901,7 @@ main.is-picturing .thinking-stage.is-active .thinking {
 
 .parser-strip,
 .stub-card,
+.test-case,
 .fixture-case,
 .official,
 .compile-error {
@@ -827,10 +918,15 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	font-weight: 600;
 }
 
+.parser-strip summary {
+	cursor: pointer;
+}
+
 .parser-strip pre,
 .stub-highlight,
 .stub-input,
 .compile-error pre,
+.test-case pre,
 .fixture-case pre {
 	margin: 0;
 	font-family: var(--font-code);
@@ -849,10 +945,17 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 .stub-card,
+.test-case,
 .fixture-case,
 .official,
 .compile-error {
 	padding: 0.85rem 1rem;
+}
+
+.stub-card.is-focus .stub-editor,
+.stub-card.is-focus .stub-highlight,
+.stub-card.is-focus .stub-input {
+	min-height: 24rem;
 }
 
 .stub-card h2,
@@ -945,6 +1048,59 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	color: var(--color-muted);
 }
 
+.test-cases {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+}
+
+.test-cases > h2 {
+	margin: 0.2rem 0 0;
+	font-family: var(--font-reading);
+	font-size: var(--text-label);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	line-height: 1.3;
+	text-align: left;
+	text-transform: none;
+	color: var(--color-muted);
+}
+
+.test-case summary {
+	cursor: pointer;
+}
+
+.case-check {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	margin-right: 0.65rem;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.case-input {
+	margin-top: 0.65rem;
+}
+
+.case-input summary {
+	color: var(--color-muted);
+	font-size: var(--text-label);
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.viz-pane {
+	margin: 0;
+}
+
+.viz-empty {
+	margin: 0;
+	color: var(--color-muted);
+	font-size: var(--text-meta);
+}
+
 .example-choice {
 	display: flex;
 	flex-wrap: wrap;
@@ -1013,6 +1169,7 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	color: var(--color-christmas-red);
 }
 
+.test-case .k,
 .fixture-case .k {
 	display: block;
 	margin-bottom: 0.2rem;
@@ -1023,6 +1180,7 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	text-transform: uppercase;
 }
 
+.test-case pre,
 .fixture-case pre {
 	max-height: 12rem;
 	white-space: pre-wrap;
@@ -1080,14 +1238,27 @@ main.is-picturing .thinking-stage.is-active .thinking {
 		gap: 0.35rem;
 	}
 
+	main.bench-open {
+		width: min(52rem, calc(100% - 2rem));
+	}
+
+	.day-columns,
+	.day-columns:has(.day-cases),
 	.bench,
-	.puzzle-band,
 	.example-compare {
 		grid-template-columns: 1fr;
 	}
 
-	.puzzle-band .scenario img {
-		width: min(100%, 24rem);
+	.day-rail .picture-magnify {
+		width: min(100%, 14.5rem);
+		margin-inline: auto;
+	}
+
+	.day-rail .scenario img,
+	.day-rail #scenario-picture,
+	.day-rail #scenario-placeholder {
+		width: 100%;
+		margin-inline: 0;
 	}
 }
 
@@ -1103,6 +1274,59 @@ dialog {
 
 dialog::backdrop {
 	background: rgba(44, 36, 22, 0.45);
+}
+
+dialog.shadowbox {
+	width: fit-content;
+	height: fit-content;
+	max-width: calc(100vw - 2rem);
+	max-height: calc(100vh - 2rem);
+	margin: auto;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+	overflow: visible;
+	cursor: zoom-out;
+}
+
+dialog.shadowbox::backdrop {
+	background: rgba(44, 36, 22, 0.78);
+}
+
+#picture-box-image {
+	display: block;
+	width: auto;
+	height: auto;
+	max-width: min(92vw, calc(100vw - 2rem));
+	max-height: calc(100vh - 3rem);
+	margin: 0;
+	border: 0;
+	border-radius: 0.75rem;
+	background: var(--color-cream);
+	box-shadow: 0 24px 70px rgba(44, 36, 22, 0.5);
+	object-fit: contain;
+}
+
+.shadowbox-close {
+	position: absolute;
+	top: 0.6rem;
+	right: 0.6rem;
+	z-index: 1;
+	display: grid;
+	place-items: center;
+	width: 2.25rem;
+	height: 2.25rem;
+	margin: 0;
+	padding: 0;
+	border: 2px solid var(--color-christmas-gold);
+	border-radius: 999px;
+	background: var(--color-christmas-red);
+	color: #fff;
+	font-size: 1rem;
+	line-height: 1;
+	cursor: pointer;
 }
 
 dialog h2 {
