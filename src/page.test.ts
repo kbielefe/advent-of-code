@@ -14,6 +14,8 @@ import {
 	paintWait,
 	drawingFailureCopy,
 	drawingModuleSource,
+	drawingInputsKey,
+	drawingSample,
 	drawingSource,
 	exampleSample,
 	mergeReview,
@@ -870,7 +872,7 @@ describe("workshop page", () => {
 		);
 		const note = root.children[0] as { id?: string; className: string; textContent: string };
 		const stage = root.children[1] as { id?: string };
-		expect(note.textContent).toBe("Example data, not a solution.");
+		expect(note.textContent).toBe("Plays the input you pick. Not the Haskell solution.");
 		expect(note.id).toBe("draw-note");
 		expect(note.className).toBe("draw-note");
 		expect(stage.id).toBe("draw-stage");
@@ -944,6 +946,43 @@ describe("workshop page", () => {
 		expect(shown).toBe(stored);
 		expect(find(page, "draw-preview-slot")).toBeUndefined();
 		expect(drawingSource({ proposal: { files: [{ path: "Draw.js", source: " \n" }] } }, stored)).toBe(stored);
+	});
+
+	test("a drawing sample plays extracted examples and the official input", () => {
+		const stored = {
+			input: "aa\nbb\n",
+			scaffold: {
+				fixtures: [
+					{ part: 1, name: "one move", input: "aa\n", expected: "0" },
+					{ part: 1, name: "a step", input: "", expected: "0", call: "stepName 1" },
+					{ part: 1, name: "one move", input: "aa\n", expected: "1" },
+					{ part: 2, name: "two moves", input: "aa\nbb\n", expected: "0" },
+				],
+			},
+		};
+		const proposed = {
+			proposal: {
+				fixtures: [{ part: 1, name: "from the review", input: "cc\n", expected: "9" }],
+			},
+		};
+		const fromStore = drawingSample(stored, null, () => 0);
+		expect(fromStore.examples).toEqual([
+			{ name: "Part 1 · one move", input: "aa\n" },
+			{ name: "Part 2 · two moves", input: "aa\nbb\n" },
+		]);
+		expect(fromStore.official).toBe("aa\nbb\n");
+		expect(fromStore.examples.every((item) => Object.keys(item).sort().join() === "input,name")).toBe(true);
+		expect(fromStore.frames).toHaveLength(6);
+
+		const fromReview = drawingSample(stored, proposed, () => 0);
+		expect(fromReview.examples).toEqual([{ name: "Part 1 · from the review", input: "cc\n" }]);
+		expect(drawingSample({ input: "" }, null, () => 0).official).toBeNull();
+		expect(drawingSample({}, { proposal: { fixtures: [] } }, () => 0).examples).toEqual([]);
+
+		const again = drawingSample(stored, null, () => 0.25);
+		expect(drawingInputsKey(fromStore)).toBe(drawingInputsKey(again));
+		expect(drawingInputsKey(fromStore)).not.toBe(drawingInputsKey(fromReview));
+		expect(drawingInputsKey({ ...fromStore, official: null })).not.toBe(drawingInputsKey(fromStore));
 	});
 
 	test("a scaffold stream shows thinking before the result", async () => {

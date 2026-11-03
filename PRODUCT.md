@@ -22,7 +22,7 @@ Success for a day is a scaffold he accepts, fixtures that pass, an official-inpu
 
 ## Positioning
 
-The model scaffolds and does not solve. It may write the title, a parser, types, answer stubs, intermediate step stubs, fixtures for the full examples and for those steps, a prompt for the scenario picture, and an animation that calls the human's step functions. The app then requests that picture. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
+The model scaffolds and does not solve. It may write the title, a parser, types, answer stubs, intermediate step stubs, fixtures for the full examples and for those steps, a prompt for the scenario picture, and an animation of the process the puzzle states. The animation plays an extracted example, the official input, or text the person pastes. It does not fill in the stubs. The app then requests that picture. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
 
 Puzzle code is Haskell, compiled with GHC's wasm backend inside a Podman image defined in this repo, and run in the browser. The runner and the visualizations are TypeScript. Local puzzle data is SQLite.
 
@@ -56,7 +56,7 @@ Private leaderboards are out of scope.
 
 The local app is named Workshop. Its look is taken from ~/source/who-do-i-have: a cream page, a Christmas red header, a gold rule, green accents, Mountains of Christmas for the day title and the wordmark, Inter for the year, dialog titles, labels, body, and the rendered puzzle part, a monospace face for code and for a stored page that has no article, and Bootstrap-icon snow that is hidden when the user prefers reduced motion. It does not copy adventofcode.com's design or its name.
 
-A day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid must run both in the local app and on the static site.
+A day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid is the picture when the puzzle state is a field of cells, and it must run both in the local app and on the static site. Another shape is drawn on its own.
 
 Puzzle text and inputs are not republished.
 

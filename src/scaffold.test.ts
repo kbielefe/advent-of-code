@@ -17,11 +17,20 @@ describe("scaffold prompt", () => {
 		expect(prompt).toContain("Do not quote puzzle prose into committed files");
 	});
 
-	test("tells the model to drive the shared grid, and to draw something else when it is not a grid", () => {
+	test("tells the model to draw the puzzle's object, and to use the shared grid only for a field of cells", () => {
 		expect(prompt).toContain('import { mountGrid } from "/grid.js"');
-		expect(prompt).toContain("When the day is a grid");
-		expect(prompt).toContain("When the day is not a grid");
-		expect(prompt).toContain("Do not use the shared grid");
+		expect(prompt).toContain("only when that object is a rectangular field of cells");
+		expect(prompt).toContain("A list of moves written on lines is not a field of cells");
+		expect(prompt).toContain("Draw that object yourself, as SVG");
+		expect(prompt).toContain("Do not draw the input lines as rows of a grid");
+		expect(prompt).toContain("sample.examples");
+		expect(prompt).toContain("sample.official");
+		expect(prompt).toContain("Ignore them");
+		expect(prompt).toContain("Do not copy an example, the official input, or an expected number");
+		expect(prompt).toContain("Official input");
+		expect(prompt).toContain("prefers-reduced-motion");
+		expect(prompt).not.toContain("When the day is a grid");
+		expect(prompt).not.toContain("dummy data the workshop supplies");
 	});
 
 	test("each stage asks only for its piece", () => {
@@ -50,10 +59,14 @@ describe("scaffold prompt", () => {
 		expect(drawing).toContain("Stage: drawing");
 		expect(drawing).toContain('import { mountGrid } from "/grid.js"');
 		expect(drawing).toContain("function mount(root, { sample })");
-		expect(drawing).toContain("dummy data the workshop supplies");
+		expect(drawing).toContain("sample.examples");
+		expect(drawing).toContain("sample.official");
+		expect(drawing).toContain("Do not embed an input in the file.");
 		expect(drawing).toContain("Do not call the solver.");
+		expect(drawing).toContain("applying the stated rules so the picture can move");
 		expect(drawing).toContain("Write `Draw.js` only.");
 		expect(drawing).not.toContain("Stage: picture");
+		expect(drawing).not.toContain("made-up frames and integers");
 
 		const picture = stagePrompt("picture");
 		expect(picture).toContain("Stage: picture");

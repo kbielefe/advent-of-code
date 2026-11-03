@@ -1115,7 +1115,7 @@ const EXAMPLE_FRAMES = 6;
 const EXAMPLE_ROWS = 4;
 const EXAMPLE_COLS = 5;
 
-/** Made-up frames for reviewing a drawing. Not a puzzle and not a solution. */
+/** Made-up frames for a drawing that still reads sample.frames. Not a puzzle and not a solution. */
 export function exampleSample(random = Math.random) {
 	const frames = [];
 	for (let index = 0; index < EXAMPLE_FRAMES; index += 1) {
@@ -1137,6 +1137,43 @@ export function exampleSample(random = Math.random) {
 	}
 	const values = Array.from({ length: 4 }, () => Math.floor(random() * 10) % 10);
 	return { frames, values };
+}
+
+function examplesFrom(fixtures) {
+	if (!Array.isArray(fixtures)) return [];
+	const examples = [];
+	const seen = new Set();
+	for (const fixture of fixtures) {
+		if (typeof fixture?.input !== "string" || fixture.input === "") continue;
+		if (typeof fixture.call === "string" && fixture.call !== "") continue;
+		const part = fixture.part === 1 || fixture.part === 2 ? fixture.part : null;
+		const name = typeof fixture.name === "string" && fixture.name.trim() !== "" ? fixture.name.trim() : "Example";
+		const label = part === null ? name : `Part ${part} · ${name}`;
+		const key = `${label}\n${fixture.input}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		examples.push({ name: label, input: fixture.input });
+	}
+	return examples;
+}
+
+/** Examples and the official input for the player. Frames stay for an older drawing. */
+export function drawingSample(state, review, random = Math.random) {
+	const proposed = examplesFrom(review?.proposal?.fixtures);
+	const stored = examplesFrom(state?.scaffold?.fixtures);
+	const official = typeof state?.input === "string" && state.input !== "" ? state.input : null;
+	return {
+		...exampleSample(random),
+		examples: proposed.length > 0 ? proposed : stored,
+		official,
+	};
+}
+
+/** Identity of the inputs a drawing plays. Frames are left out, so a new random grid does not restart the player. */
+export function drawingInputsKey(sample) {
+	const examples = Array.isArray(sample?.examples) ? sample.examples : [];
+	const lines = examples.map((item) => `${item?.name ?? ""}\n${item?.input ?? ""}`);
+	return `${lines.join("\n---\n")}\n====\n${typeof sample?.official === "string" ? sample.official : ""}`;
 }
 
 /** The proposal's Draw.js wins. A stored file is the example after that proposal is gone. */
@@ -1172,7 +1209,7 @@ export function mountDrawing(root, mount, sample, doc = root.ownerDocument) {
 	const note = doc.createElement("p");
 	note.id = "draw-note";
 	note.className = "draw-note";
-	note.textContent = "Example data, not a solution.";
+	note.textContent = "Plays the input you pick. Not the Haskell solution.";
 	const stage = doc.createElement("div");
 	stage.id = "draw-stage";
 	stage.className = "draw-stage";
@@ -1307,6 +1344,7 @@ function boot(doc) {
 	let scaffoldAbort = null;
 	let drawingToken = 0;
 	let drawingShown = "";
+	let drawingInputsShown = "";
 	let drawingLoading = false;
 	let drawingPlay = null;
 	let picturing = false;
@@ -1528,6 +1566,7 @@ function boot(doc) {
 		if (source === "") {
 			drawingToken += 1;
 			drawingShown = "";
+			drawingInputsShown = "";
 			drawingLoading = false;
 			releaseDrawing();
 			preview.hidden = true;
@@ -1535,13 +1574,21 @@ function boot(doc) {
 			return;
 		}
 		preview.hidden = !slot;
-		if (source === drawingShown && (preview.childElementCount > 0 || drawingLoading)) return;
+		const sample = drawingSample(state, review);
+		const inputsKey = drawingInputsKey(sample);
+		if (
+			source === drawingShown &&
+			inputsKey === drawingInputsShown &&
+			(preview.childElementCount > 0 || drawingLoading)
+		) {
+			return;
+		}
 		const token = ++drawingToken;
 		drawingShown = source;
+		drawingInputsShown = inputsKey;
 		drawingLoading = true;
 		releaseDrawing();
 		preview.replaceChildren();
-		const sample = exampleSample();
 		const gridUrl = `${location.origin}/grid.js`;
 		void openDrawing(source, gridUrl)
 			.then((mod) => {
