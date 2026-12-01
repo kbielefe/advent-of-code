@@ -1,4 +1,4 @@
-/** Event length is data. 2025 has 12 days. A year that is not listed is not offered. */
+/** Event length is data. 2025 and 2026 have 12 days. A year that is not listed is not offered. */
 export const eventDays: readonly { year: number; days: number }[] = [
   { year: 2015, days: 25 },
   { year: 2016, days: 25 },
@@ -11,6 +11,7 @@ export const eventDays: readonly { year: number; days: number }[] = [
   { year: 2023, days: 25 },
   { year: 2024, days: 25 },
   { year: 2025, days: 12 },
+  { year: 2026, days: 12 },
 ];
 
 export type CalendarDay = { year: number; day: number };

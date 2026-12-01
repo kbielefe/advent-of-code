@@ -1,5 +1,7 @@
 import { executeBench } from "./bench.js";
+import { guessPanel } from "./guesses.js";
 import { highlightHaskell } from "./highlight.js";
+import { scratchPane, withScratchExamples } from "./scratch.js";
 import { renderSnow } from "./snow.js";
 import { runStdin } from "./wasm-run.js";
 
@@ -613,7 +615,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	if (session.review) work.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
 	const cases = doc.createElement("aside");
 	cases.className = "day-cases";
-	cases.append(casePane(doc, scaffold, session, part, state.input ?? null));
+	cases.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
 	columns.append(rail, work, cases);
 	return columns;
 }
@@ -726,7 +728,7 @@ function solveCard(doc, scaffold, session, part) {
 	return stubCard;
 }
 
-function casePane(doc, scaffold, session, part, officialInput) {
+function casePane(doc, scaffold, session, part, officialInput, state) {
 	const running = session.running === true;
 	const result = session.results?.[part] ?? null;
 	const fixtures = scaffold.fixtures.filter((fixture) => fixture.part === part);
@@ -743,7 +745,7 @@ function casePane(doc, scaffold, session, part, officialInput) {
 		error.append(heading, pre);
 		return error;
 	}
-	return testCases(doc, fixtures, officialInput, result, picked, running);
+	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part);
 }
 
 function parserStrip(doc, source) {
@@ -813,7 +815,7 @@ function partTab(doc, part, selected, scaffolded, running) {
 	return button;
 }
 
-function testCases(doc, fixtures, officialInput, result, picked, running) {
+function testCases(doc, fixtures, officialInput, result, picked, running, state, session, part) {
 	const section = doc.createElement("section");
 	section.className = "test-cases";
 	const heading = doc.createElement("h2");
@@ -870,11 +872,38 @@ function testCases(doc, fixtures, officialInput, result, picked, running) {
 			}),
 		);
 	}
-	section.append(officialCase(doc, officialInput, result, picked.official === true, running));
+	section.append(officialCase(doc, officialInput, result, picked.official === true, running, state, session, part));
+	section.append(scratchPane(doc, scratchSpec(state, session, part, result, running)));
 	return section;
 }
 
-function officialCase(doc, officialInput, result, checked, running) {
+function partGuesses(state, part) {
+	return (state?.guesses ?? []).filter((guess) => guess.part === part);
+}
+
+function guessDraft(session, part, result, guesses) {
+	const saved = session.guessDrafts?.[part];
+	if (saved?.edited) return saved.draft ?? "";
+	if (typeof result?.answer === "string") return result.answer;
+	const accepted = guesses.find((guess) => guess.verdict === "correct");
+	return typeof accepted?.answer === "string" ? accepted.answer : "";
+}
+
+function scratchSpec(state, session, part, result, running) {
+	const selected = session.scratchSelected ?? null;
+	const ran = result?.scratch?.name === selected ? result.scratch : null;
+	return {
+		scratches: Array.isArray(state?.scratches) ? state.scratches : [],
+		selected,
+		draft: session.scratchDraft ?? "",
+		name: session.scratchName ?? "",
+		running,
+		answer: typeof ran?.answer === "string" ? ran.answer : null,
+		error: typeof ran?.error === "string" ? ran.error : "",
+	};
+}
+
+function officialCase(doc, officialInput, result, checked, running, state, session, part) {
 	const hasInput = officialInput != null;
 	const answer = result?.reason === "pass" && typeof result.answer === "string" ? result.answer : null;
 	const body = doc.createElement("div");
@@ -915,6 +944,10 @@ function officialCase(doc, officialInput, result, checked, running) {
 	} else {
 		body.append(field(doc, "Actual", "Not run", ""));
 	}
+	const guesses = partGuesses(state, part);
+	const draft = guessDraft(session, part, result, guesses);
+	const showGuess = answer !== null || guesses.some((guess) => guess.verdict === "correct") || session?.guessDrafts?.[part]?.edited === true;
+	if (showGuess) body.append(guessPanel(doc, { draft, guesses, disabled: running }));
 	return caseDetails(doc, {
 		name: "official",
 		title: "Official input",
@@ -1162,18 +1195,23 @@ export function drawingSample(state, review, random = Math.random) {
 	const proposed = examplesFrom(review?.proposal?.fixtures);
 	const stored = examplesFrom(state?.scaffold?.fixtures);
 	const official = typeof state?.input === "string" && state.input !== "" ? state.input : null;
-	return {
-		...exampleSample(random),
-		examples: proposed.length > 0 ? proposed : stored,
-		official,
-	};
+	return withScratchExamples(
+		{
+			...exampleSample(random),
+			examples: proposed.length > 0 ? proposed : stored,
+			official,
+		},
+		Array.isArray(state?.scratches) ? state.scratches : [],
+	);
 }
 
 /** Identity of the inputs a drawing plays. Frames are left out, so a new random grid does not restart the player. */
 export function drawingInputsKey(sample) {
 	const examples = Array.isArray(sample?.examples) ? sample.examples : [];
 	const lines = examples.map((item) => `${item?.name ?? ""}\n${item?.input ?? ""}`);
-	return `${lines.join("\n---\n")}\n====\n${typeof sample?.official === "string" ? sample.official : ""}`;
+	const scratches = Array.isArray(sample?.scratches) ? sample.scratches : [];
+	const extra = scratches.map((item) => `${item?.name ?? ""}\n${item?.input ?? ""}`);
+	return `${lines.join("\n---\n")}\n====\n${typeof sample?.official === "string" ? sample.official : ""}\n####\n${extra.join("\n---\n")}`;
 }
 
 /** The proposal's Draw.js wins. A stored file is the example after that proposal is gone. */
@@ -1324,7 +1362,20 @@ function boot(doc) {
 	let busy = false;
 	let ticking = 0;
 	let saveTimer = 0;
-	const bench = { part: 1, stubs: {}, solve: null, open: {}, results: {}, running: false, picked: {}, view: "part" };
+	const bench = {
+		part: 1,
+		stubs: {},
+		solve: null,
+		open: {},
+		results: {},
+		running: false,
+		picked: {},
+		view: "part",
+		guessDrafts: {},
+		scratchSelected: null,
+		scratchDraft: "",
+		scratchName: "",
+	};
 	let review = null;
 	let scaffolding = false;
 	let accepting = false;
@@ -1405,6 +1456,38 @@ function boot(doc) {
 			void copyAnswer(doc, bench.results[bench.part]?.answer);
 			return;
 		}
+		const verdict = event.target.closest?.("[data-verdict]");
+		if (verdict) {
+			if (verdict.disabled || bench.running) return;
+			void recordVerdict(verdict.dataset.verdict);
+			return;
+		}
+		const pick = event.target.closest?.("[data-scratch-pick]");
+		if (pick) {
+			if (bench.running || !state) return;
+			const name = pick.getAttribute?.("data-scratch-pick") ?? pick.dataset?.scratchPick ?? "";
+			const row = (state.scratches ?? []).find((item) => item.name === name);
+			if (!row || bench.scratchSelected === row.name) return;
+			bench.scratchSelected = row.name;
+			bench.scratchDraft = row.body;
+			render(doc, state, session());
+			return;
+		}
+		if (event.target.closest?.("#scratch-add")) {
+			if (bench.running) return;
+			void saveScratch(false);
+			return;
+		}
+		if (event.target.closest?.("#scratch-save")) {
+			if (bench.running) return;
+			void saveScratch(true);
+			return;
+		}
+		if (event.target.closest?.("#scratch-remove")) {
+			if (bench.running) return;
+			void removeScratchInput();
+			return;
+		}
 		const tab = event.target.closest?.("[data-part-tab]");
 		if (tab) {
 			if (tab.disabled || bench.running) return;
@@ -1452,6 +1535,28 @@ function boot(doc) {
 	doc.getElementById("panel").addEventListener("input", (event) => {
 		if (event.target?.id === "scaffold-feedback") {
 			feedbackNote = event.target.value;
+			return;
+		}
+		if (event.target?.id === "guess-answer") {
+			const part = bench.part;
+			const draft = event.target.value;
+			bench.guessDrafts[part] = { draft, edited: true };
+			const box = event.target.closest?.(".guess-box");
+			if (!box?.replaceWith || !state) return;
+			const start = event.target.selectionStart;
+			const next = guessPanel(doc, { draft, guesses: partGuesses(state, part), disabled: bench.running });
+			box.replaceWith(next);
+			const field = doc.getElementById("guess-answer");
+			field?.focus?.();
+			if (typeof start === "number") field?.setSelectionRange?.(start, start);
+			return;
+		}
+		if (event.target?.id === "scratch-body") {
+			bench.scratchDraft = event.target.value;
+			return;
+		}
+		if (event.target?.id === "scratch-name") {
+			bench.scratchName = event.target.value;
 			return;
 		}
 		if (event.target?.id !== "stub" || bench.running) return;
@@ -1533,6 +1638,10 @@ function boot(doc) {
 			results: bench.results,
 			picked: bench.picked,
 			view: bench.view,
+			guessDrafts: bench.guessDrafts,
+			scratchSelected: bench.scratchSelected,
+			scratchDraft: bench.scratchDraft,
+			scratchName: bench.scratchName,
 			review,
 			feedback: feedbackNote,
 			scaffolding,
@@ -1542,6 +1651,81 @@ function boot(doc) {
 			offerPictureRedo: pictureOffer,
 			onDrawing: syncDrawing,
 		};
+	}
+
+	function sampleState() {
+		if (!state || !bench.scratchSelected) return state;
+		const scratches = (state.scratches ?? []).map((row) =>
+			row.name === bench.scratchSelected ? { name: row.name, body: bench.scratchDraft ?? row.body } : row,
+		);
+		return { ...state, scratches };
+	}
+
+	function scratchToRun() {
+		if (!bench.scratchSelected || !state) return null;
+		const row = (state.scratches ?? []).find((item) => item.name === bench.scratchSelected);
+		if (!row) return null;
+		return { name: row.name, body: bench.scratchDraft ?? row.body };
+	}
+
+	async function recordVerdict(verdict) {
+		if (!state || !verdict) return;
+		const part = bench.part;
+		const answer = doc.getElementById("guess-answer")?.value ?? bench.guessDrafts[part]?.draft ?? "";
+		const notice = doc.getElementById("notice");
+		const result = await postJson("/api/guess", { year: state.year, day: state.day, part, answer, verdict });
+		if (!result.ok) {
+			notice.classList.remove("quiet");
+			notice.textContent = result.warning ?? result.message ?? "That guess was not recorded.";
+			return;
+		}
+		const others = (state.guesses ?? []).filter((guess) => guess.part !== part);
+		state.guesses = [...others, ...(result.guesses ?? [])];
+		notice.classList.add("quiet");
+		notice.textContent = "Verdict recorded.";
+		render(doc, state, session());
+	}
+
+	async function saveScratch(existing) {
+		if (!state) return;
+		const name = existing ? bench.scratchSelected : (doc.getElementById("scratch-name")?.value ?? bench.scratchName);
+		const body = doc.getElementById("scratch-body")?.value ?? bench.scratchDraft ?? "";
+		const notice = doc.getElementById("notice");
+		const result = await postJson("/api/scratch", { year: state.year, day: state.day, name, body });
+		if (!result.ok) {
+			notice.classList.remove("quiet");
+			notice.textContent = result.message ?? "That scratch input was refused.";
+			return;
+		}
+		state.scratches = result.scratches ?? [];
+		const saved = String(name ?? "").trim();
+		bench.scratchSelected = saved;
+		bench.scratchDraft = body;
+		bench.scratchName = "";
+		notice.classList.add("quiet");
+		notice.textContent = "Scratch input saved.";
+		render(doc, state, session());
+	}
+
+	async function removeScratchInput() {
+		if (!state || !bench.scratchSelected) return;
+		const notice = doc.getElementById("notice");
+		const result = await postJson("/api/scratch/remove", {
+			year: state.year,
+			day: state.day,
+			name: bench.scratchSelected,
+		});
+		if (!result.ok) {
+			notice.classList.remove("quiet");
+			notice.textContent = result.message ?? "That scratch input was not removed.";
+			return;
+		}
+		state.scratches = result.scratches ?? [];
+		bench.scratchSelected = null;
+		bench.scratchDraft = "";
+		notice.classList.add("quiet");
+		notice.textContent = "Scratch input removed.";
+		render(doc, state, session());
 	}
 
 	function releaseDrawing() {
@@ -1574,7 +1758,7 @@ function boot(doc) {
 			return;
 		}
 		preview.hidden = !slot;
-		const sample = drawingSample(state, review);
+		const sample = drawingSample(sampleState(), review);
 		const inputsKey = drawingInputsKey(sample);
 		if (
 			source === drawingShown &&
@@ -2064,8 +2248,15 @@ function boot(doc) {
 		notice.textContent = "Compiling.";
 		render(doc, state, session());
 		try {
+			const scratch = scratchToRun();
 			const outcome = await executeBench(
-				{ fixtures: selected, official: state.input ?? null, runOfficial: picked.official, open: bench.open[part] ?? null },
+				{
+					fixtures: selected,
+					official: state.input ?? null,
+					runOfficial: picked.official,
+					open: bench.open[part] ?? null,
+					...(scratch ? { scratch } : {}),
+				},
 				{
 					compile: () =>
 						postJson("/api/run", {
@@ -2128,6 +2319,10 @@ function boot(doc) {
 			bench.picked = {};
 			bench.view = "part";
 			bench.running = false;
+			bench.guessDrafts = {};
+			bench.scratchSelected = null;
+			bench.scratchDraft = "";
+			bench.scratchName = "";
 		}
 		render(doc, state, session());
 		const notice = doc.getElementById("notice");

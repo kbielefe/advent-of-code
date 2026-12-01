@@ -59,6 +59,49 @@ describe("workshop server", () => {
 		});
 	});
 
+	test("a guess and a scratch stay on this machine", async () => {
+		const http = recorder();
+		await withServer(UNLOCK, http.get, async ({ base, store }) => {
+			store.putOfficialInput(2025, 3, "10\n");
+			expect(await post(base, "/api/scratch", { year: 2025, day: 3, name: " ", body: "x" })).toEqual({
+				status: 200,
+				body: { ok: false, message: "A scratch input needs a name." },
+			});
+			expect(await post(base, "/api/scratch", { year: 2025, day: 3, name: " tiny ", body: "1\n" })).toEqual({
+				status: 200,
+				body: { ok: true, scratches: [{ name: "tiny", body: "1\n" }] },
+			});
+			expect(store.inputs(2025, 3)).toEqual([
+				{ year: 2025, day: 3, kind: "official", name: null, body: "10\n" },
+				{ year: 2025, day: 3, kind: "scratch", name: "tiny", body: "1\n" },
+			]);
+			const day = await get(base, "/api/day?year=2025&day=3");
+			expect(day.input).toBe("10\n");
+			expect(day.scratches).toEqual([{ name: "tiny", body: "1\n" }]);
+			expect(day.guesses).toEqual([]);
+
+			expect(
+				await post(base, "/api/guess", { year: 2025, day: 3, part: 1, answer: "042", verdict: "incorrect" }),
+			).toMatchObject({ status: 200, body: { ok: true } });
+			expect(
+				await post(base, "/api/guess", { year: 2025, day: 3, part: 1, answer: "42", verdict: "high" }),
+			).toMatchObject({
+				status: 200,
+				body: { ok: false, warning: "This answer is already incorrect." },
+			});
+			expect(store.guesses(2025, 3, 1).map((guess) => guess.answer)).toEqual(["42"]);
+			expect(await post(base, "/api/guess", { year: 2025, day: 3, part: 1, answer: "nope", verdict: "high" })).toMatchObject({
+				status: 400,
+			});
+			expect(await post(base, "/api/scratch/remove", { year: 2025, day: 3, name: "tiny" })).toMatchObject({
+				status: 200,
+				body: { ok: true, scratches: [] },
+			});
+			expect(store.inputs(2025, 3)).toEqual([{ year: 2025, day: 3, kind: "official", name: null, body: "10\n" }]);
+			expect(http.calls).toEqual([]);
+		});
+	});
+
 	test("before unlock there is a countdown and no download", async () => {
 		const http = recorder();
 		await withServer("2025-12-03T04:59:59.999Z", http.get, async ({ base }) => {
@@ -139,9 +182,13 @@ describe("workshop server", () => {
 		const http = recorder();
 		await withServer(UNLOCK, http.get, async ({ base }) => {
 			expect((await post(base, "/api/download", { year: 2025, day: 13, target: "input" })).status).toBe(400);
+			expect((await post(base, "/api/download", { year: 2026, day: 13, target: "input" })).status).toBe(400);
 			const day = await get(base, "/api/day?year=2025&day=12");
-			expect(day.next).toBeNull();
+			expect(day.next).toEqual({ year: 2026, day: 1 });
 			expect(day.prev).toEqual({ year: 2025, day: 11 });
+			const last = await get(base, "/api/day?year=2026&day=12");
+			expect(last.next).toBeNull();
+			expect(last.prev).toEqual({ year: 2026, day: 11 });
 			expect(http.calls).toEqual([]);
 		});
 	});
@@ -211,6 +258,10 @@ describe("workshop server", () => {
 			expect(await icon.text()).toContain("#a93226");
 			const snow = await fetch(`${base}/snow.js`).then((response) => response.text());
 			expect(snow).toContain("export function renderSnow");
+			const guesses = await fetch(`${base}/guesses.js`).then((response) => response.text());
+			expect(guesses).toContain("export function guessPanel");
+			const scratch = await fetch(`${base}/scratch.js`).then((response) => response.text());
+			expect(scratch).toContain("export function scratchPane");
 			expect(http.calls).toEqual([]);
 		});
 	});
@@ -1080,7 +1131,23 @@ describe("workshop server", () => {
 		});
 		await withServer("2026-10-29T12:00:00.000Z", http.get, async ({ base }) => {
 			const day = await get(base, "/api/day");
-			expect(day).toMatchObject({ year: 2025, day: 1, locked: false });
+			expect(day).toMatchObject({
+				year: 2026,
+				day: 1,
+				locked: true,
+				unlocksAt: "2026-12-01T05:00:00.000Z",
+			});
+		});
+		await withServer("2026-12-01T03:00:00.000Z", http.get, async ({ base }) => {
+			const day = await get(base, "/api/day");
+			expect(day).toMatchObject({
+				year: 2026,
+				day: 1,
+				locked: true,
+				unlocksAt: "2026-12-01T05:00:00.000Z",
+				canDownloadPart1: false,
+				canDownloadInput: false,
+			});
 		});
 	});
 

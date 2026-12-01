@@ -632,6 +632,70 @@ describe("workshop page", () => {
 		});
 		expect(find(page, "official-answer")?.textContent).toBe("42");
 		expect(find(page, "copy-answer")?.textContent).toBe("Copy");
+		expect(find(page, "guess-answer")?.value).toBe("42");
+		expect(verdictButtons(page)).toEqual(["correct", "incorrect", "high", "low"]);
+	});
+
+	test("a known wrong answer is not offered as new, and high and low stay off a word", () => {
+		const page = fakeDocument();
+		render(
+			page,
+			{ ...unlocked, input: "1\n", guesses: [{ part: 1, answer: "10", verdict: "low" }], scaffold },
+			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "5" } } },
+		);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "This answer is at or below a known low.")).toBe(true);
+		expect(verdictButtons(page).every((name) => walk(page.getElementById("panel")).find((node) => node.dataset.verdict === name)?.disabled)).toBe(true);
+
+		render(
+			page,
+			{
+				...unlocked,
+				input: "1\n",
+				guesses: [{ part: 1, answer: "42", verdict: "correct" }],
+				scaffold,
+			},
+			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "42" } } },
+		);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "42 is already accepted.")).toBe(true);
+		expect(verdictButtons(page).every((name) => walk(page.getElementById("panel")).find((node) => node.dataset.verdict === name)?.disabled)).toBe(true);
+
+		render(
+			page,
+			{ ...unlocked, input: "1\n", guesses: [], scaffold },
+			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "nope" } } },
+		);
+		expect(verdictButtons(page)).toEqual(["correct", "incorrect"]);
+	});
+
+	test("a scratch input can be selected without replacing the official input", () => {
+		const page = fakeDocument();
+		render(
+			page,
+			{
+				...unlocked,
+				input: "1\n2\n3\n",
+				scratches: [{ name: "tiny", body: "9\n" }],
+				scaffold,
+			},
+			{
+				part: 1,
+				scratchSelected: "tiny",
+				scratchDraft: "9\n",
+				results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "4", scratch: { name: "tiny", answer: "8", error: "" } } },
+			},
+		);
+		expect(find(page, "official-input")?.textContent).toBe("1\n2\n3\n");
+		expect(find(page, "scratch-body")?.value).toBe("9\n");
+		expect(find(page, "scratch-answer")?.textContent).toBe("8");
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "tiny")).toBe(true);
+		const sample = drawingSample(
+			{ input: "1\n2\n3\n", scratches: [{ name: "tiny", body: "9\n" }], scaffold: { fixtures: [] } },
+			null,
+			() => 0,
+		);
+		expect(sample.official).toBe("1\n2\n3\n");
+		expect(sample.scratches).toEqual([{ name: "tiny", input: "9\n" }]);
+		expect(sample.examples).toContainEqual({ name: "tiny", input: "9\n" });
 	});
 
 	test("a scaffolded day puts the picture and parts on the left, the editor in the middle, and the cases on the right", () => {
@@ -1420,8 +1484,12 @@ type Node = {
 	alt: string;
 	src: string;
 	children: Node[];
+	attrs: Record<string, string>;
 	append: (...nodes: Node[]) => void;
 	replaceChildren: (...nodes: Node[]) => void;
+	setAttribute: (name: string, value: string) => void;
+	removeAttribute: (name: string) => void;
+	getAttribute: (name: string) => string | null;
 };
 
 function fakeDocument() {
@@ -1443,11 +1511,24 @@ function fakeDocument() {
 			alt: "",
 			src: "",
 			children: [],
+			attrs: {} as Record<string, string>,
 			append(...nodes) {
 				this.children.push(...nodes);
 			},
 			replaceChildren(...nodes) {
 				this.children = [...nodes];
+			},
+			setAttribute(name: string, value: string) {
+				this.attrs[name] = value;
+				if (name === "data-scratch-pick") this.dataset.scratchPick = value;
+				if (name === "disabled") this.disabled = true;
+			},
+			removeAttribute(name: string) {
+				delete this.attrs[name];
+				if (name === "disabled") this.disabled = false;
+			},
+			getAttribute(name: string) {
+				return this.attrs[name] ?? null;
 			},
 		};
 		return node;
@@ -1533,6 +1614,12 @@ function find(page: ReturnType<typeof fakeDocument>, id: string): Node | undefin
 	return walk(page.getElementById("panel")).find((node) => node.id === id);
 }
 
+function verdictButtons(page: ReturnType<typeof fakeDocument>): string[] {
+	return walk(page.getElementById("panel"))
+		.filter((node) => node.dataset.verdict)
+		.map((node) => node.dataset.verdict);
+}
+
 function fixtures(page: ReturnType<typeof fakeDocument>): string[] {
 	return walk(page.getElementById("panel"))
 		.filter((node) => node.dataset.fixture)
@@ -1546,6 +1633,7 @@ function targets(page: ReturnType<typeof fakeDocument>): string[] {
 }
 
 function walk(node: Node | null): Node[] {
-	if (!node) return [];
-	return [node, ...node.children.flatMap((child) => walk(child))];
+	if (!node || typeof node !== "object") return [];
+	const children = Array.isArray(node.children) ? node.children : [];
+	return [node, ...children.flatMap((child) => walk(child))];
 }

@@ -129,7 +129,7 @@ describe("fixture run", () => {
 			},
 		);
 		expect(executions).toBe(0);
-		expect(result).toMatchObject({ reason: "compile", output: "nope", answer: null });
+		expect(result).toMatchObject({ reason: "compile", output: "nope", answer: null, scratch: null });
 	});
 
 	test("a fixture failure marks every fixture and skips the official input", async () => {
@@ -237,7 +237,128 @@ describe("fixture run", () => {
 			},
 		);
 		expect(seen).toEqual(["1"]);
-		expect(result).toMatchObject({ reason: "no-input", answer: null });
+		expect(result).toMatchObject({ reason: "no-input", answer: null, scratch: null });
+	});
+
+	test("a selected scratch runs after a passing official", async () => {
+		const seen: string[] = [];
+		const result = await executeBench(
+			{
+				fixtures: [{ name: "small", input: "1", expected: "2" }],
+				official: "40",
+				open: "small",
+				scratch: { name: "tiny", body: "7\n" },
+			},
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					if (input === "40") return { ok: true, stdout: "42\n", stderr: "" };
+					if (input === "7\n") return { ok: true, stdout: "8\n", stderr: "" };
+					return { ok: true, stdout: "2", stderr: "" };
+				},
+			},
+		);
+		expect(seen).toEqual(["1", "40", "7\n"]);
+		expect(result).toMatchObject({
+			reason: "pass",
+			answer: "42",
+			scratch: { name: "tiny", answer: "8", error: "" },
+		});
+	});
+
+	test("a scratch still runs when the official input is skipped", async () => {
+		const seen: string[] = [];
+		const result = await executeBench(
+			{
+				fixtures: [{ name: "small", input: "1", expected: "2" }],
+				official: "40",
+				open: null,
+				runOfficial: false,
+				scratch: { name: "tiny", body: "7" },
+			},
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					return { ok: true, stdout: input === "7" ? "9\n" : "2", stderr: "" };
+				},
+			},
+		);
+		expect(seen).toEqual(["1", "7"]);
+		expect(result).toMatchObject({ reason: "ready", answer: null, scratch: { name: "tiny", answer: "9", error: "" } });
+	});
+
+	test("a failing fixture does not run the scratch", async () => {
+		const seen: string[] = [];
+		const result = await executeBench(
+			{
+				fixtures: [{ name: "edge", input: "9", expected: "27" }],
+				official: "OFFICIAL",
+				open: null,
+				scratch: { name: "tiny", body: "7" },
+			},
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					return { ok: false, stdout: "", stderr: "Prelude.undefined" };
+				},
+			},
+		);
+		expect(seen).toEqual(["9"]);
+		expect(result.scratch).toBeNull();
+		expect(result).toMatchObject({ reason: "fixtures", answer: null });
+	});
+
+	test("an absent scratch does not execute an extra time", async () => {
+		const seen: string[] = [];
+		const result = await executeBench(
+			{ fixtures: [{ name: "small", input: "1", expected: "2" }], official: "40", open: "small" },
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					seen.push(input);
+					return { ok: true, stdout: input === "40" ? "42" : "2", stderr: "" };
+				},
+			},
+		);
+		expect(seen).toEqual(["1", "40"]);
+		expect(result.scratch).toBeNull();
+		expect(result).toMatchObject({ reason: "pass", answer: "42" });
+	});
+
+	test("a scratch failure leaves the official answer", async () => {
+		const result = await executeBench(
+			{
+				fixtures: [{ name: "small", input: "1", expected: "2" }],
+				official: "40",
+				open: null,
+				scratch: { name: "tiny", body: "7" },
+			},
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					if (input === "7") return { ok: false, stdout: "", stderr: "boom" };
+					return { ok: true, stdout: input === "40" ? "42" : "2", stderr: "" };
+				},
+			},
+		);
+		expect(result).toMatchObject({
+			reason: "pass",
+			answer: "42",
+			scratch: { name: "tiny", answer: null, error: "boom" },
+		});
 	});
 });
 

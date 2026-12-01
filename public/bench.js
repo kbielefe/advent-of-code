@@ -23,6 +23,7 @@ export function judgeFixture(expected, run) {
 
 /**
  * Run every fixture against one wasm module. The official input runs only after a full pass.
+ * A scratch input, when present, runs after that and does not replace the official result.
  * compile() returns { ok, wasm } or { ok: false, reason, output, message }.
  * execute(wasm, input) returns { ok, stdout, stderr }.
  */
@@ -36,6 +37,7 @@ export async function executeBench(spec, io) {
 			fixtures: [],
 			open: spec.open ?? null,
 			answer: null,
+			scratch: null,
 		};
 	}
 
@@ -49,19 +51,33 @@ export async function executeBench(spec, io) {
 	const keptOpen = spec.open && fixtures.some((fixture) => fixture.name === spec.open) ? spec.open : null;
 	const open = failed?.name ?? keptOpen ?? fixtures[0]?.name ?? null;
 	if (failed) {
-		return { ok: true, reason: "fixtures", output: "", fixtures, open, answer: null };
-	}
-	if (spec.runOfficial === false) {
-		return { ok: true, reason: "ready", output: "", fixtures, open, answer: null };
-	}
-	if (spec.official === null || spec.official === undefined) {
-		return { ok: true, reason: "no-input", output: "", fixtures, open, answer: null };
+		return { ok: true, reason: "fixtures", output: "", fixtures, open, answer: null, scratch: null };
 	}
 
-	const official = await io.execute(compiled.wasm, spec.official);
-	if (!official.ok) {
-		const judged = judgeFixture("", official);
-		return { ok: true, reason: "official", output: judged.why, fixtures, open, answer: null };
+	let result;
+	if (spec.runOfficial === false) {
+		result = { ok: true, reason: "ready", output: "", fixtures, open, answer: null };
+	} else if (spec.official === null || spec.official === undefined) {
+		result = { ok: true, reason: "no-input", output: "", fixtures, open, answer: null };
+	} else {
+		const official = await io.execute(compiled.wasm, spec.official);
+		if (!official.ok) {
+			const judged = judgeFixture("", official);
+			result = { ok: true, reason: "official", output: judged.why, fixtures, open, answer: null };
+		} else {
+			result = { ok: true, reason: "pass", output: "", fixtures, open, answer: official.stdout.trimEnd() };
+		}
 	}
-	return { ok: true, reason: "pass", output: "", fixtures, open, answer: official.stdout.trimEnd() };
+	return { ...result, scratch: await runScratch(spec, io, compiled.wasm) };
+}
+
+/** The raw scratch body. Absent, or a fixture failure, runs nothing. */
+async function runScratch(spec, io, wasm) {
+	if (spec.scratch == null) return null;
+	const run = await io.execute(wasm, spec.scratch.body);
+	if (!run.ok) {
+		const judged = judgeFixture("", run);
+		return { name: spec.scratch.name, answer: null, error: judged.why };
+	}
+	return { name: spec.scratch.name, answer: run.stdout.trimEnd(), error: "" };
 }

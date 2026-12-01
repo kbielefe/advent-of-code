@@ -30,7 +30,7 @@ The app is download-only. It never submits to adventofcode.com and it never call
 
 ## Operating Context
 
-Unlock is midnight US Eastern, 05:00 UTC. The countdown does not ask the site whether the puzzle is up. The length of an event is data. 2025 has 12 days.
+Unlock is midnight US Eastern, 05:00 UTC. The countdown does not ask the site whether the puzzle is up. The length of an event is data. 2025 and 2026 each have 12 days.
 
 Work continues in this repo on master. The `haskell` branch is history. The 2015–2024 Scala solutions stay where they are and this workspace does not run them.
 

@@ -45,6 +45,24 @@ describe("local store", () => {
     });
   });
 
+  test("deletes one scratch input and leaves the official row and any other scratch", () => {
+    withFile((file) => {
+      write(file, (store) => {
+        store.putOfficialInput(2025, 1, "10\n20\n");
+        store.putScratchInput(2025, 1, "tiny", "1\n");
+        store.putScratchInput(2025, 1, "edge", "");
+        store.deleteScratchInput(2025, 1, "tiny");
+        store.deleteScratchInput(2025, 1, "missing");
+      });
+      read(file, (store) => {
+        expect(store.inputs(2025, 1)).toEqual([
+          { year: 2025, day: 1, kind: "official", name: null, body: "10\n20\n" },
+          { year: 2025, day: 1, kind: "scratch", name: "edge", body: "" },
+        ]);
+      });
+    });
+  });
+
   test("writes and reads fixtures", () => {
     const fixtures: Fixture[] = [
       { year: 2025, day: 1, part: 1, name: "example", input: "1\n2\n", expected: "3" },

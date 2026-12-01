@@ -22,8 +22,10 @@ import {
   type ScaffoldStage,
 } from "./scaffold-accept";
 import { xaiImagine, xaiModel, type ImagineImage, type ModelComplete } from "./scaffold-model";
+import { recordGuess } from "./guess-http";
 import { partArticle } from "./puzzle-html";
-import { scaffoldScope, type Part, type Store } from "./store";
+import { listScratches, removeScratch, saveScratch } from "./scratch-http";
+import { scaffoldScope, type Guess, type Part, type Store } from "./store";
 import { withSpan } from "./telemetry";
 
 const MAX_BODY = 4096;
@@ -39,7 +41,9 @@ const STATIC: Record<string, string> = {
   "/haskell.html": "haskell.html",
   "/haskell.js": "haskell.js",
   "/bench.js": "bench.js",
+  "/guesses.js": "guesses.js",
   "/highlight.js": "highlight.js",
+  "/scratch.js": "scratch.js",
   "/wasm-run.js": "wasm-run.js",
   "/snow.js": "snow.js",
   "/favicon.svg": "favicon.svg",
@@ -71,6 +75,8 @@ export type DayState = {
   part1Html: string | null;
   part2Html: string | null;
   input: string | null;
+  scratches: { name: string; body: string }[];
+  guesses: Guess[];
   picture: string | null;
   scaffold: ScaffoldView | null;
   canDownloadPart1: boolean;
@@ -294,6 +300,38 @@ async function handle(
     sendJson(res, 200, { ok: true });
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/guess") {
+    const body = await readJson(req);
+    const when = bodyDay(body);
+    const part = field(body, "part");
+    if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
+    const answer = field(body, "answer");
+    const verdict = field(body, "verdict");
+    if (typeof answer !== "string") throw new Error("An answer must be text.");
+    if (typeof verdict !== "string") throw new Error("A verdict must be correct, incorrect, high, or low.");
+    sendJson(
+      res,
+      200,
+      recordGuess(store, now().toISOString(), { year: when.year, day: when.day, part, answer, verdict }),
+    );
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scratch") {
+    const body = await readJson(req, MAX_SOURCE);
+    const when = bodyDay(body);
+    sendJson(
+      res,
+      200,
+      saveScratch(store, { year: when.year, day: when.day, name: field(body, "name"), body: field(body, "body") }),
+    );
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scratch/remove") {
+    const body = await readJson(req);
+    const when = bodyDay(body);
+    sendJson(res, 200, removeScratch(store, { year: when.year, day: when.day, name: field(body, "name") }));
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/xai-key") {
     const body = await readJson(req);
     const apiKey = field(body, "apiKey");
@@ -358,6 +396,8 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     part1Html: part1 === null ? null : partArticle(part1, 1),
     part2Html: part2 === null ? null : partArticle(part2, 2),
     input,
+    scratches: listScratches(store, when.year, when.day),
+    guesses: [...store.guesses(when.year, when.day, 1), ...store.guesses(when.year, when.day, 2)],
     picture: picture ? picture.bytes.toString("base64") : null,
     scaffold: scaffoldView(store, when.year, when.day),
     canDownloadPart1: !locked && part1 === null,

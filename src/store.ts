@@ -350,6 +350,14 @@ export class Store {
       .run(year, day, name, body);
   }
 
+  /** Deletes one named scratch row. An unknown name removes nothing. */
+  deleteScratchInput(year: number, day: number, name: string): void {
+    assertDay(year, day);
+    this.db
+      .prepare("DELETE FROM inputs WHERE year = ? AND day = ? AND kind = 'scratch' AND name = ?")
+      .run(year, day, name);
+  }
+
   /** Official input first, then scratch inputs by name. */
   inputs(year: number, day: number): StoredInput[] {
     assertDay(year, day);
