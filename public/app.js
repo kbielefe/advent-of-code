@@ -1039,7 +1039,23 @@ function officialCase(doc, officialInput, result, checked, running, state, sessi
 		const copy = doc.createElement("button");
 		copy.id = "copy-answer";
 		copy.type = "button";
-		copy.textContent = "Copy";
+		const mark = doc.createElement("i");
+		mark.className = "bi bi-check-lg copy-mark";
+		mark.setAttribute("aria-hidden", "true");
+		const labels = doc.createElement("span");
+		labels.className = "copy-labels";
+		const idle = doc.createElement("span");
+		idle.className = "copy-word copy-word-idle";
+		idle.textContent = "Copy";
+		const done = doc.createElement("span");
+		done.className = "copy-word copy-word-done";
+		done.textContent = "Copied";
+		done.setAttribute("aria-hidden", "true");
+		labels.append(idle, done);
+		const rule = doc.createElement("span");
+		rule.className = "copy-rule";
+		rule.setAttribute("aria-hidden", "true");
+		copy.append(mark, labels, rule);
 		row.append(shown, copy);
 		body.append(row);
 	} else if (result?.reason === "official") {
@@ -2096,14 +2112,44 @@ function unit(count, word) {
 	return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
+let copyHold = 0;
+
+function resetCopyButton(button) {
+	button.classList.remove("is-copied");
+	button.querySelector?.(".copy-word-idle")?.removeAttribute?.("aria-hidden");
+	button.querySelector?.(".copy-word-done")?.setAttribute?.("aria-hidden", "true");
+}
+
+function showCopied(button) {
+	if (!button?.classList) return;
+	const idle = button.querySelector?.(".copy-word-idle");
+	const done = button.querySelector?.(".copy-word-done");
+	button.classList.remove("is-copied");
+	void button.offsetWidth;
+	button.classList.add("is-copied");
+	idle?.setAttribute?.("aria-hidden", "true");
+	done?.removeAttribute?.("aria-hidden");
+	window.clearTimeout(copyHold);
+	copyHold = window.setTimeout(() => resetCopyButton(button), 2400);
+}
+
+function clearCopied(button) {
+	if (!button?.classList) return;
+	window.clearTimeout(copyHold);
+	resetCopyButton(button);
+}
+
 async function copyAnswer(doc, answer) {
 	const notice = doc.getElementById("notice");
+	const button = doc.getElementById("copy-answer");
 	if (typeof answer !== "string") return;
 	try {
 		await navigator.clipboard.writeText(answer);
 		notice.classList.add("quiet");
 		notice.textContent = "Copied.";
+		showCopied(button);
 	} catch {
+		clearCopied(button);
 		const node = doc.getElementById("official-answer");
 		const selection = doc.getSelection?.();
 		if (node && selection && doc.createRange) {

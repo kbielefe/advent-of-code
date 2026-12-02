@@ -1496,16 +1496,102 @@ main.is-picturing .thinking-stage.is-active .thinking {
 }
 
 #copy-answer {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 8.75rem;
 	appearance: none;
 	border: 0;
 	border-radius: 0.6rem;
 	background: var(--color-christmas-green);
+	box-shadow: inset 0 0 0 0 transparent;
 	color: var(--color-card);
-	padding: 0.7rem 1.15rem;
+	padding: 0.7rem 1.15rem 0.85rem;
 	font-family: inherit;
 	font-size: 1rem;
 	font-weight: 600;
+	line-height: 1.2;
 	cursor: pointer;
+}
+
+#copy-answer:hover {
+	background: #25663b;
+}
+
+.copy-labels {
+	display: grid;
+}
+
+.copy-word {
+	grid-area: 1 / 1;
+	text-align: center;
+}
+
+.copy-word-done {
+	opacity: 0;
+}
+
+.copy-mark {
+	display: inline-block;
+	max-width: 0;
+	margin-right: 0;
+	overflow: hidden;
+	font-size: 1.15rem;
+	line-height: 1;
+	opacity: 0;
+	transform: translateY(2px);
+}
+
+.copy-rule {
+	position: absolute;
+	left: 0.9rem;
+	right: 0.9rem;
+	bottom: 0.42rem;
+	height: 2px;
+	border-radius: 1px;
+	background: var(--color-christmas-gold);
+	transform: scaleX(0);
+	transform-origin: left center;
+	opacity: 0;
+}
+
+#copy-answer.is-copied {
+	background: var(--color-card);
+	color: var(--color-christmas-green);
+	box-shadow: inset 0 0 0 2px var(--color-christmas-green);
+}
+
+#copy-answer.is-copied:hover {
+	background: #fff;
+}
+
+#copy-answer.is-copied .copy-word-idle {
+	opacity: 0;
+}
+
+#copy-answer.is-copied .copy-word-done {
+	opacity: 1;
+}
+
+#copy-answer.is-copied .copy-mark {
+	max-width: 1.35rem;
+	margin-right: 0.4rem;
+	opacity: 1;
+	transform: none;
+	transition:
+		max-width 280ms cubic-bezier(0.16, 1, 0.3, 1),
+		margin-right 280ms cubic-bezier(0.16, 1, 0.3, 1),
+		opacity 160ms linear,
+		transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+#copy-answer.is-copied .copy-rule {
+	transform: scaleX(1);
+	opacity: 1;
+	transition:
+		transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+		opacity 80ms linear;
 }
 
 .compile-error pre {
@@ -1762,5 +1848,17 @@ dialog input {
 
 	#scaffold-review > h2::after {
 		animation: none;
+	}
+
+	#copy-answer,
+	#copy-answer.is-copied,
+	#copy-answer .copy-word,
+	#copy-answer.is-copied .copy-word-idle,
+	#copy-answer.is-copied .copy-word-done,
+	#copy-answer .copy-mark,
+	#copy-answer.is-copied .copy-mark,
+	#copy-answer .copy-rule,
+	#copy-answer.is-copied .copy-rule {
+		transition: none;
 	}
 }

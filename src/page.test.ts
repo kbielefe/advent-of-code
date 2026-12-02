@@ -939,7 +939,11 @@ describe("workshop page", () => {
 			},
 		});
 		expect(find(page, "official-answer")?.textContent).toBe("42");
-		expect(find(page, "copy-answer")?.textContent).toBe("Copy");
+		expect(
+			walk(find(page, "copy-answer") ?? null)
+				.map((node) => node.textContent)
+				.filter(Boolean),
+		).toEqual(["Copy", "Copied"]);
 		expect(find(page, "guess-answer")?.value).toBe("42");
 		expect(verdictButtons(page)).toEqual(["correct", "incorrect", "high", "low"]);
 	});
