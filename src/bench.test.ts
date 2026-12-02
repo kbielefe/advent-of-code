@@ -18,8 +18,8 @@ const stub = `module Solve where
 
 import Parse
 
-answer :: Input -> Int
-answer n = n + 1
+part1 :: Input -> Int
+part1 n = n + 1
 `;
 
 describe("day bench compile", () => {
@@ -35,35 +35,11 @@ describe("day bench compile", () => {
 		});
 		expect(failed).toEqual({ ok: false, output: "parse error on input" });
 		expect(driver).toContain("BenchParser.parse");
-		expect(driver).toContain("BenchStub.answer");
+		expect(driver).toContain("putStr (render (BenchStub.part1 (BenchParser.parse source)))");
 		expect(driver).not.toContain("BenchStub.part2");
+		expect(driver).not.toContain("benchPick");
+		expect(driver).not.toContain("benchRun");
 		expect(driver).toContain("instance Render [Char]");
-	});
-
-	test("a call fixture is compiled into the driver and selected by its name", () => {
-		let driver = "";
-		const failed = compileBench(
-			"module Parse where\nparse = id\n",
-			"module Solve where\nrotate _ _ = 0\n",
-			(file) => {
-				driver = readFileSync(file, "utf8");
-				return { status: 1, stdout: "", stderr: "stop" };
-			},
-			"answer",
-			[{ name: 'from "11"', call: "rotate 11 (R 8)" }],
-		);
-		expect(failed).toEqual({ ok: false, output: "stop" });
-		expect(driver).toContain("import Parse");
-		expect(driver).toContain("import Solve");
-		expect(driver).toContain(`benchPick "from \\"11\\"" = render ((rotate 11 (R 8)))`);
-		expect(driver).toContain("'\\NUL'");
-		expect(driver).toContain("benchRun source");
-		expect(compileBench("module Parse where\nparse = id\n", "module Solve where\nanswer _ = 0\n", () => {
-			throw new Error("compiler should not run");
-		}, "answer", [{ name: "bad", call: "answer 1" }])).toEqual({
-			ok: false,
-			output: "A fixture call must be one expression.",
-		});
 	});
 
 	test("part 2 compiles a driver that calls part2", () => {
@@ -72,8 +48,9 @@ describe("day bench compile", () => {
 			driver = readFileSync(file, "utf8");
 			return { status: 1, stdout: "", stderr: "stop" };
 		}, "part2");
-		expect(driver).toContain("BenchStub.part2");
-		expect(driver).not.toContain("BenchStub.answer");
+		expect(driver).toContain("putStr (render (BenchStub.part2 (BenchParser.parse source)))");
+		expect(driver).not.toContain("BenchStub.part1");
+		expect(driver).not.toContain("benchPick");
 	});
 
 	test("does not call the compiler without a parser or a stub", () => {
@@ -129,7 +106,14 @@ describe("fixture run", () => {
 			},
 		);
 		expect(executions).toBe(0);
-		expect(result).toMatchObject({ reason: "compile", output: "nope", answer: null, scratch: null });
+		expect(result).toMatchObject({
+			reason: "compile",
+			output: "nope",
+			answer: null,
+			scratch: null,
+			stdout: "",
+			stderr: "nope",
+		});
 	});
 
 	test("a fixture failure marks every fixture and skips the official input", async () => {
@@ -160,18 +144,21 @@ describe("fixture run", () => {
 		expect(result.open).toBe("edge");
 		expect(result.answer).toBeNull();
 		expect(result.fixtures[1]).toMatchObject({ actual: "undefined", why: "The stub is still undefined." });
+		expect(result.stdout).toBe("# small\n1");
+		expect(result.stderr).toBe("# edge\nPrelude.undefined");
 	});
 
-	test("a call fixture runs under its name and a full example runs under its input", async () => {
+	test("a call fixture is skipped and does not block the official input", async () => {
 		const seen: string[] = [];
-		await executeBench(
+		const result = await executeBench(
 			{
 				fixtures: [
-					{ name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
+					{ name: "from 11", input: "NO", expected: "19", call: "rotate 11 (R 8)" },
 					{ name: "small", input: "1\n", expected: "0" },
+					{ name: "empty call", input: "2", expected: "0", call: "" },
 				],
-				official: null,
-				open: null,
+				official: "40",
+				open: "from 11",
 			},
 			{
 				async compile() {
@@ -179,11 +166,16 @@ describe("fixture run", () => {
 				},
 				async execute(_wasm: string, input: string) {
 					seen.push(input);
-					return { ok: true, stdout: input.startsWith("\0") ? "19" : "0", stderr: "" };
+					return { ok: true, stdout: input === "40" ? "42" : "0", stderr: input === "1\n" ? "note" : "" };
 				},
 			},
 		);
-		expect(seen).toEqual(["\0call:from 11", "1\n"]);
+		expect(seen).toEqual(["1\n", "2", "40"]);
+		expect(result.fixtures.map((fixture: { name: string }) => fixture.name)).toEqual(["small", "empty call"]);
+		expect(result.open).toBe("small");
+		expect(result).toMatchObject({ reason: "pass", answer: "42" });
+		expect(result.stdout).toBe("# small\n0\n\n# empty call\n0\n\n# Official input\n42");
+		expect(result.stderr).toBe("# small\nnote");
 	});
 
 	test("a full pass runs the cached official input once", async () => {
@@ -201,7 +193,7 @@ describe("fixture run", () => {
 			},
 		);
 		expect(seen).toEqual(["1", "40"]);
-		expect(result).toMatchObject({ reason: "pass", answer: "42", open: "small" });
+		expect(result).toMatchObject({ reason: "pass", answer: "42", open: "small", stdout: "# small\n2\n\n# Official input\n42", stderr: "" });
 	});
 
 	test("an unchecked official input is left for later", async () => {
@@ -266,6 +258,8 @@ describe("fixture run", () => {
 			reason: "pass",
 			answer: "42",
 			scratch: { name: "tiny", answer: "8", error: "" },
+			stdout: "# small\n2\n\n# Official input\n42\n\n\n# tiny\n8\n",
+			stderr: "",
 		});
 	});
 
@@ -290,7 +284,13 @@ describe("fixture run", () => {
 			},
 		);
 		expect(seen).toEqual(["1", "7"]);
-		expect(result).toMatchObject({ reason: "ready", answer: null, scratch: { name: "tiny", answer: "9", error: "" } });
+		expect(result).toMatchObject({
+			reason: "ready",
+			answer: null,
+			scratch: { name: "tiny", answer: "9", error: "" },
+			stdout: "# small\n2\n\n# tiny\n9\n",
+			stderr: "",
+		});
 	});
 
 	test("a failing fixture does not run the scratch", async () => {
@@ -358,6 +358,8 @@ describe("fixture run", () => {
 			reason: "pass",
 			answer: "42",
 			scratch: { name: "tiny", answer: null, error: "boom" },
+			stdout: "# small\n2\n\n# Official input\n42",
+			stderr: "# tiny\nboom",
 		});
 	});
 });

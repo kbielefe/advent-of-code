@@ -429,10 +429,16 @@ export class Store {
   putScaffoldFile(file: ScaffoldFile): void {
     const path = assertScaffoldFile(file.scope, file.path, file.role, file.source);
     const previous = this.scaffoldFile(file.scope, path);
+    // Same bytes keep the stored flag. edited: true sticks only when the bytes change.
+    // A generated file changed here was edited by the human. Replacing Solve.hs without that flag leaves it false.
     const edited =
-      previous !== null && previous.role === "generated" && previous.source !== file.source
-        ? true
-        : (previous?.edited ?? false);
+      previous !== null && previous.source === file.source
+        ? (previous.edited ?? false)
+        : file.edited === true
+          ? true
+          : previous !== null && previous.role === "generated"
+            ? true
+            : false;
     writeScaffoldFile(this.db, file.scope, path, file.role, file.source, edited);
   }
 
@@ -527,6 +533,16 @@ export class Store {
       )
       .all(scope) as ScaffoldFixtureRow[];
     return rows.map(toScaffoldFixture);
+  }
+
+  /** Delete this scope's fixture rows, then insert the new list. */
+  replaceScaffoldFixtures(
+    scope: string,
+    fixtures: { part: Part; name: string; input: string; expected: string; call?: string }[],
+  ): void {
+    assertScope(scope);
+    this.db.prepare("DELETE FROM scaffold_fixtures WHERE scope = ?").run(scope);
+    for (const fixture of fixtures) this.putScaffoldFixture({ scope, ...fixture });
   }
 
   /** Part 1, then part 2. */

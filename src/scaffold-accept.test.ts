@@ -3,271 +3,218 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
-	acceptScaffold,
-	diffScaffold,
 	exportSource,
-	mergedSolve,
 	picturePromptFrom,
 	proposalForStage,
 	proposalFromModel,
+	saveSolve,
 	scaffoldPicture,
-	scaffoldRequestText,
-	scaffoldRetry,
+	scaffoldStages,
+	writeScaffoldStage,
 	type ScaffoldProposal,
+	type ScaffoldStage,
 } from "./scaffold-accept";
 import type { ModelComplete } from "./scaffold-model";
-import { databaseFileName, openStore, scaffoldScope, type Store } from "./store";
+import { databaseFileName, openStore, type Store } from "./store";
 
 const PNG =
 	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
+const parseSource = "module Parse where\nparse = Input\n";
+const solveSource = "module Solve where\npart1 _ = 0\n";
+
 const proposal: ScaffoldProposal = {
 	files: [
-		{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-		{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
-		{ path: "Draw.js", source: "export function mount() {}\n" },
+		{ path: "Parse.hs", source: parseSource },
+		{ path: "Solve.hs", source: solveSource },
 	],
 	fixtures: [{ part: 1 as const, name: "example", input: "1\n", expected: "0" }],
 	picture: PNG,
 };
 
 describe("scaffold accept", () => {
-	test("reads a fenced model response and diffs it against an empty day", () => {
+	test("stores solve, parser, fixtures, and the picture without drawing or appending", () => {
 		withStore((store) => {
-			const parsed = proposalFromModel("```json\n" + JSON.stringify(proposal) + "\n```");
-			const diff = diffScaffold(store, scaffoldScope(2025, 3), parsed);
-			expect(diff.refusal).toBeNull();
-			expect(diff.files.find((file) => file.path === "Parse.hs")).toMatchObject({
-				action: "add",
-				lines: [
-					{ kind: "add", text: "module Parse where" },
-					{ kind: "add", text: "parse = Input" },
-				],
-			});
-			expect(diff.fixtures).toEqual(proposal.fixtures);
-		});
-	});
-
-	test("writes generated files, a new Solve.hs, fixtures, and the picture", () => {
-		withStore((store) => {
-			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
-			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+			writeScaffoldStage(store, 2025, 3, "parser", proposalForStage(JSON.stringify(proposal), "parser"));
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toBe(parseSource);
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(false);
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
+			expect(store.scaffoldFile("2025/3", "Export.hs")).toBeNull();
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toBeNull();
+
+			writeScaffoldStage(store, 2025, 3, "solve", proposalForStage(JSON.stringify(proposal), "solve"));
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({ source: solveSource, edited: false, role: "human" });
 			const exported = store.scaffoldFile("2025/3", "Export.hs")?.source ?? "";
-			expect(exported).toContain('foreign export ccall "parse"');
-			expect(exported).toContain('foreign export ccall "answer"');
+			expect(exported).toBe(exportSource(parseSource, solveSource));
+			expect(exported).toContain('foreign export ccall "part1"');
 			expect(exported).not.toContain('foreign export ccall "part2"');
-			expect(exported).toBe(exportSource(proposal.files[0].source, proposal.files[1].source));
+			expect(exported).not.toContain('foreign export ccall "answer"');
+			expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+
+			writeScaffoldStage(store, 2025, 3, "tests", proposalForStage(JSON.stringify(proposal), "tests"));
+			writeScaffoldStage(store, 2025, 3, "picture", { files: [], fixtures: [], picture: PNG });
 			expect(store.scaffoldFixtures("2025/3")).toEqual([
 				{ scope: "2025/3", part: 1, name: "example", input: "1\n", expected: "0" },
 			]);
 			expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
 
-			const againParse = "module Rows where\nparse = Rows\n";
-			const again = {
-				...proposal,
-				files: [
-					{ path: "Parse.hs" as const, source: againParse },
-					{ path: "Solve.hs" as const, source: "module Solve where\nanswer _ = 1\npart2 _ = 2\n" },
-					{ path: "Draw.js" as const, source: "export function mount() {}\n" },
+			const replaced = "module Solve where\npart1 _ = 1\npart2 _ = 2\n";
+			writeScaffoldStage(store, 2025, 3, "solve", {
+				files: [{ path: "Solve.hs", source: replaced }],
+				fixtures: [],
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({ source: replaced, edited: false });
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "part2"');
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain("DaySolve.part2");
+
+			const rows = "module Rows where\nparse = Rows\n";
+			writeScaffoldStage(store, 2025, 3, "parser", {
+				files: [{ path: "Parse.hs", source: rows }],
+				fixtures: [],
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toBe(rows);
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain("import qualified Rows as DayParse");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(replaced);
+		});
+	});
+
+	test("replaces the fixture list and leaves an edited solve or parser", () => {
+		withStore((store) => {
+			writeScaffoldStage(store, 2025, 3, "parser", {
+				files: [{ path: "Parse.hs", source: parseSource }],
+				fixtures: [],
+				picture: null,
+			});
+			writeScaffoldStage(store, 2025, 3, "solve", {
+				files: [{ path: "Solve.hs", source: solveSource }],
+				fixtures: [],
+				picture: null,
+			});
+			writeScaffoldStage(store, 2025, 3, "tests", {
+				files: [{ path: "Solve.hs", source: "module Solve where\npart1 _ = 9\n" }],
+				fixtures: [
+					{ part: 1, name: "example", input: "1\n", expected: "0" },
+					{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
 				],
-			};
-			expect(acceptScaffold(store, 2025, 3, again)).toEqual({ ok: true });
-			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Rows");
-			const kept = store.scaffoldFile("2025/3", "Solve.hs")?.source ?? "";
-			expect(kept).toContain("answer _ = 0");
-			expect(kept).not.toContain("answer _ = 1");
-			expect(kept).toContain("part2 _ = 2");
-			const refreshed = store.scaffoldFile("2025/3", "Export.hs")?.source;
-			expect(refreshed).toBe(exportSource(againParse, kept));
-			expect(refreshed).toContain("import qualified Rows as DayParse");
-			expect(refreshed).not.toBe(exported);
-			expect(refreshed).toContain('foreign export ccall "part2"');
-		});
-	});
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(solveSource);
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example", "from 11"]);
 
-	test("exports part2 when that solve file defines it", () => {
-		withStore((store) => {
-			const solve = "module Solve where\nanswer _ = 0\npart2 _ = 1\n";
-			const withPart2: ScaffoldProposal = {
-				...proposal,
-				files: proposal.files.map((file) => (file.path === "Solve.hs" ? { ...file, source: solve } : file)),
-			};
-			expect(acceptScaffold(store, 2025, 4, withPart2)).toEqual({ ok: true });
-			const source = store.scaffoldFile("2025/4", "Export.hs")?.source ?? "";
-			expect(source).toContain('foreign export ccall "part2"');
-			expect(source).toContain("DaySolve.part2");
-			expect(source).toBe(exportSource(proposal.files[0].source, solve));
-		});
-	});
+			writeScaffoldStage(store, 2025, 3, "tests", {
+				files: [],
+				fixtures: [{ part: 1, name: "only", input: "2\n", expected: "1" }],
+				picture: null,
+			});
+			expect(store.scaffoldFixtures("2025/3")).toEqual([
+				{ scope: "2025/3", part: 1, name: "only", input: "2\n", expected: "1" },
+			]);
 
-	test("a refused accept leaves Export.hs as it was", () => {
-		withStore((store) => {
-			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
-			const before = store.scaffoldFile("2025/3", "Export.hs")?.source;
+			expect(saveSolve(store, 2025, 3, solveSource)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(false);
+			const edited = "module Solve where\npart1 _ = 4\n";
+			expect(saveSolve(store, 2025, 3, edited)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({ source: edited, edited: true });
+			expect(saveSolve(store, 2025, 3, edited)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(true);
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "part1"');
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).not.toContain('foreign export ccall "part2"');
+
+			writeScaffoldStage(store, 2025, 3, "solve", {
+				files: [{ path: "Solve.hs", source: "module Solve where\npart1 _ = 8\n" }],
+				fixtures: [],
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(edited);
+
 			store.putScaffoldFile({
 				scope: "2025/3",
 				path: "Parse.hs",
 				role: "generated",
 				source: "module Parse where\nhuman\n",
 			});
-			const next: ScaffoldProposal = {
-				...proposal,
-				files: proposal.files.map((file) =>
-					file.path === "Parse.hs" ? { ...file, source: "module Later where\nparse = Later\n" } : file,
-				),
-			};
-			expect(acceptScaffold(store, 2025, 3, next).ok).toBe(false);
-			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(before);
-		});
-	});
-
-	test("refuses the whole write when a generated file was edited", () => {
-		withStore((store) => {
-			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
-			store.putScaffoldFile({
-				scope: "2025/3",
-				path: "Parse.hs",
-				role: "generated",
-				source: "module Parse where\nhuman\n",
-			});
-			const picture = store.picture("2025/3")?.bytes;
-			const next = {
-				...proposal,
-				files: proposal.files.map((file) =>
-					file.path === "Parse.hs" ? { ...file, source: "module Parse where\nmodel\n" } : file,
-				),
-				fixtures: [{ part: 1 as const, name: "other", input: "2\n", expected: "1" }],
-				picture: PNG,
-			};
-			const result = acceptScaffold(store, 2025, 3, next);
-			expect(result).toEqual({
-				ok: false,
-				message: "Parse.hs has been edited, so this scaffold was not written.",
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(true);
+			const beforeExport = store.scaffoldFile("2025/3", "Export.hs")?.source;
+			writeScaffoldStage(store, 2025, 3, "parser", {
+				files: [{ path: "Parse.hs", source: "module Parse where\nmodel\n" }],
+				fixtures: [],
+				picture: null,
 			});
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
-			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
-			expect(store.picture("2025/3")?.bytes.equals(picture ?? Buffer.alloc(0))).toBe(true);
-			expect(diffScaffold(store, "2025/3", next).files.find((file) => file.path === "Parse.hs")?.action).toBe(
-				"blocked",
-			);
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(beforeExport);
 		});
 	});
 
-	test("accepts the user stubs before the drawing, the tests, and the picture", () => {
+	test("an explicit edited flag sticks only when the source changes", () => {
 		withStore((store) => {
-			const stubs = proposalFromModel(
-				JSON.stringify({
-					files: [
-						{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-						{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
-					],
-				}),
-			);
-			expect(stubs.picture).toBeNull();
-			expect(stubs.fixtures).toEqual([]);
-			expect(acceptScaffold(store, 2025, 3, stubs)).toEqual({ ok: true });
-			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
-			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "parse"');
-			expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
-			expect(store.scaffoldFixtures("2025/3")).toEqual([]);
-			expect(store.picture("2025/3")).toBeNull();
-
-			const tests = proposalFromModel(
-				JSON.stringify({ fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }] }),
-			);
-			expect(acceptScaffold(store, 2025, 3, tests)).toEqual({ ok: true });
-			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
-			expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
-			expect(store.picture("2025/3")).toBeNull();
-
-			const drawing = proposalFromModel(
-				JSON.stringify({ files: [{ path: "Draw.js", source: "export function mount() {}\n" }] }),
-			);
-			expect(acceptScaffold(store, 2025, 3, drawing)).toEqual({ ok: true });
-			expect(store.scaffoldFile("2025/3", "Draw.js")?.source).toContain("mount");
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
-
-			const scene = proposalFromModel(JSON.stringify({ picture: PNG }));
-			expect(acceptScaffold(store, 2025, 3, scene)).toEqual({ ok: true });
-			expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
-			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "answer"');
+			store.putScaffoldFile({ scope: "2025/3", path: "Solve.hs", role: "human", source: solveSource });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(false);
+			store.putScaffoldFile({ scope: "2025/3", path: "Solve.hs", role: "human", source: solveSource, edited: true });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(false);
+			const next = "module Solve where\npart1 _ = 3\n";
+			store.putScaffoldFile({ scope: "2025/3", path: "Solve.hs", role: "human", source: next, edited: true });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({ source: next, edited: true });
+			store.putScaffoldFile({ scope: "2025/3", path: "Solve.hs", role: "human", source: "module Solve where\npart1 _ = 5\n" });
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(false);
 		});
-	});
-
-	test("an edited drawing refuses that write and leaves the stubs", () => {
-		withStore((store) => {
-			expect(
-				acceptScaffold(store, 2025, 3, {
-					files: [
-						{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-						{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
-						{ path: "Draw.js", source: "export function mount() {}\n" },
-					],
-					fixtures: [],
-					picture: null,
-				}),
-			).toEqual({ ok: true });
-			store.putScaffoldFile({
-				scope: "2025/3",
-				path: "Draw.js",
-				role: "generated",
-				source: "export function mount() { /* human */ }\n",
-			});
-			const before = store.scaffoldFile("2025/3", "Export.hs")?.source;
-			const next = proposalFromModel(
-				JSON.stringify({ files: [{ path: "Draw.js", source: "export function mount() { /* model */ }\n" }] }),
-			);
-			expect(acceptScaffold(store, 2025, 3, next)).toEqual({
-				ok: false,
-				message: "Draw.js has been edited, so this scaffold was not written.",
-			});
-			expect(store.scaffoldFile("2025/3", "Draw.js")?.source).toContain("human");
-			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(before);
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 0");
-		});
-	});
-
-	test("an explicit empty fixture list is a scaffold with nothing else to write", () => {
-		expect(proposalFromModel(JSON.stringify({ fixtures: [] }))).toEqual({
-			files: [],
-			fixtures: [],
-			picture: null,
-		});
-		expect(() => proposalFromModel(JSON.stringify({ files: [] }))).toThrow(/nothing to write/);
-		expect(() => proposalFromModel("{}")).toThrow(/nothing to write/);
 	});
 
 	test("each stage keeps only the piece it was asked for", () => {
-		const raw = JSON.stringify(proposal);
-		expect(proposalForStage(raw, "stubs").files.map((file) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
-		expect(proposalForStage(raw, "stubs").picture).toBeNull();
-		expect(proposalForStage(raw, "tests")).toEqual({
-			files: [],
-			fixtures: proposal.fixtures,
-			picture: null,
+		const raw = JSON.stringify({
+			...proposal,
+			files: [...proposal.files, { path: "Draw.js", source: "export function mount() {}\n" }],
 		});
+		expect(proposalForStage(raw, "solve").files).toEqual([{ path: "Solve.hs", source: solveSource }]);
+		expect(proposalForStage(raw, "parser").files).toEqual([{ path: "Parse.hs", source: parseSource }]);
+		expect(proposalForStage(raw, "tests")).toEqual({ files: [], fixtures: proposal.fixtures, picture: null });
 		expect(proposalForStage(JSON.stringify({ fixtures: [] }), "tests").fixtures).toEqual([]);
-		expect(proposalForStage(raw, "drawing").files.map((file) => file.path)).toEqual(["Draw.js"]);
+		expect(proposalFromModel(raw).files.map((file) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
 		expect(picturePromptFrom(JSON.stringify({ prompt: "  A quiet courtyard.  " }))).toBe("A quiet courtyard.");
 		expect(() => proposalForStage(raw, "picture")).toThrow(/returns a prompt/);
-		expect(() => proposalForStage(JSON.stringify({ files: [] }), "stubs")).toThrow(/no Parse\.hs/);
-		expect(() => proposalForStage(JSON.stringify({ files: [{ path: "Parse.hs", source: "module Parse where\n" }] }), "stubs")).toThrow(
-			/no Solve\.hs/,
-		);
-		expect(() => proposalForStage(JSON.stringify({ files: proposal.files.filter((file) => file.path !== "Draw.js") }), "drawing")).toThrow(
-			/no Draw\.js/,
+		expect(() => proposalForStage(JSON.stringify({ files: [] }), "solve")).toThrow(/no Solve\.hs/);
+		expect(() => proposalForStage(JSON.stringify({ files: [{ path: "Solve.hs", source: solveSource }] }), "parser")).toThrow(
+			/no Parse\.hs/,
 		);
 		expect(() => picturePromptFrom(JSON.stringify({ files: proposal.files }))).toThrow(/no picture prompt/);
-		expect(() => picturePromptFrom(JSON.stringify({ prompt: "  " }))).toThrow(/no picture prompt/);
+		expect(() => proposalFromModel(JSON.stringify({ files: [] }))).toThrow(/nothing to write/);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ files: [{ path: "Export.hs", source: "module Export where\n" }] })),
+		).toThrow(/Export\.hs/);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ files: [{ path: "Draw.js", source: "export function mount() {}\n" }] })),
+		).toThrow(/nothing to write/);
+	});
+
+	test("exports part1 and part2 from those bindings", () => {
+		expect(exportSource(parseSource, "module Solve where\nanswer _ = 0\n")).not.toContain('foreign export ccall "part1"');
+		expect(exportSource(parseSource, solveSource)).toContain('foreign export ccall "part1"');
+		expect(exportSource(parseSource, "module Solve where\npart1 _ = 0\npart2 _ = 1\n")).toContain(
+			'foreign export ccall "part2"',
+		);
+	});
+
+	test("keeps a call fixture and refuses a call that is not one expression", () => {
+		expect(
+			proposalFromModel(
+				JSON.stringify({
+					fixtures: [{ part: 1, name: "from 11", input: "", expected: "19", call: " rotate 11 (R 8) " }],
+				}),
+			).fixtures,
+		).toEqual([{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }]);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "doIt; more" }] })),
+		).toThrow(/one expression/);
+		expect(() =>
+			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "answer 1" }] })),
+		).toThrow(/one expression/);
 	});
 
 	test("the picture stage writes a prompt and then asks for the still", async () => {
 		let seen = "";
-		const complete: ModelComplete = async ({ system }) => {
+		const complete: ModelComplete = async ({ system, user }) => {
 			expect(system).toContain('Reply with `{ "prompt": "..." }`.');
+			expect(user).toBe("puzzle");
 			return JSON.stringify({ prompt: "  A quiet courtyard.  " });
 		};
 		const result = await scaffoldPicture(
@@ -307,104 +254,132 @@ describe("scaffold accept", () => {
 		});
 	});
 
-	test("a retry puts the note and the rejected attempt ahead of the puzzle", () => {
-		const puzzle = "part one";
-		expect(scaffoldRequestText(puzzle, "  ", null)).toBe(puzzle);
-		expect(scaffoldRequestText(puzzle, "", { files: [], fixtures: [] })).toBe(puzzle);
-		const asked = scaffoldRequestText(puzzle, " Name the parser. ", {
-			files: [{ path: "Parse.hs", source: "module Parse where\n" }],
-			fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
+	test("runs every chat on the puzzle alone, and a failure does not stop the others", async () => {
+		const users: string[] = [];
+		const started: string[] = [];
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		expect(asked).toContain("The previous attempt was not accepted.");
-		expect(asked).toContain("What should change:\nName the parser.");
-		expect(asked).toContain("----- Parse.hs\nmodule Parse where");
-		expect(asked).toContain("part: 1");
-		expect(asked).toContain("name: example");
-		expect(asked).toContain("expected: 0");
-		expect(asked).not.toContain("call:");
-		const withCall = scaffoldRequestText(puzzle, "", {
-			files: [],
-			fixtures: [{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }],
+		let mark = () => {};
+		const allStarted = new Promise<void>((resolve) => {
+			mark = resolve;
 		});
-		expect(withCall).toContain("call: rotate 11 (R 8)");
-		expect(asked.endsWith("The puzzle follows.\n\npart one")).toBe(true);
-		expect(asked).not.toContain(PNG);
-
-		expect(scaffoldRetry({ feedback: "  note  " })).toEqual({ feedback: "note", previous: null });
-		expect(scaffoldRetry({ feedback: "note", previous: { picture: PNG } })).toEqual({ feedback: "note", previous: null });
-		expect(
-			scaffoldRetry({
-				previous: {
-					picture: PNG,
-					files: [{ path: "Parse.hs", source: "module Parse where\n" }],
-				},
-			}).previous?.files.map((file) => file.path),
-		).toEqual(["Parse.hs"]);
-		expect(() => scaffoldRetry({ feedback: 1 })).toThrow(/Feedback must be text/);
-		expect(() => scaffoldRetry({ feedback: "x".repeat(4001) })).toThrow(/too long/);
-		expect(() => scaffoldRetry({ previous: { files: [{ path: "Export.hs", source: "module Export where\n" }] } })).toThrow(
-			/Export\.hs/,
-		);
-	});
-
-	test("keeps a call fixture and refuses a call that is not one expression", () => {
-		expect(
-			proposalFromModel(
-				JSON.stringify({
-					fixtures: [{ part: 1, name: "from 11", input: "", expected: "19", call: " rotate 11 (R 8) " }],
-				}),
-			).fixtures,
-		).toEqual([{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }]);
-		expect(() =>
-			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "doIt; more" }] })),
-		).toThrow(/one expression/);
-		expect(() =>
-			proposalFromModel(JSON.stringify({ fixtures: [{ part: 1, name: "x", input: "", expected: "1", call: "answer 1" }] })),
-		).toThrow(/one expression/);
-	});
-
-	test("appends a new stub and leaves an existing binding", () => {
-		const stored = "module Solve (answer) where\n\nanswer _ = 0\n";
-		const proposed = "module Solve where\nanswer _ = 1\n\npasses :: Int -> Int\npasses _ = 0\n";
-		const merged = mergedSolve(stored, proposed);
-		expect(merged).toContain("answer _ = 0");
-		expect(merged).not.toContain("answer _ = 1");
-		expect(merged).toContain("module Solve (answer, passes) where");
-		expect(merged).toContain("passes :: Int -> Int\npasses _ = 0\n");
-		expect(mergedSolve(stored, stored)).toBe(stored);
-
-		withStore((store) => {
-			expect(acceptScaffold(store, 2025, 3, proposal)).toEqual({ ok: true });
-			const next: ScaffoldProposal = {
+		const complete: ModelComplete = async ({ system, user }) => {
+			const stage = stageOf(system);
+			started.push(stage);
+			users.push(user);
+			if (started.length === 4) mark();
+			await gate;
+			if (stage === "parser") throw new Error("parser broke");
+			if (stage === "tests") return "not json";
+			return JSON.stringify({
 				...proposal,
-				files: proposal.files.map((file) =>
-					file.path === "Solve.hs" ? { ...file, source: "module Solve where\nanswer _ = 9\npasses _ _ = 0\n" } : file,
-				),
-			};
-			const diff = diffScaffold(store, "2025/3", next);
-			expect(diff.files.find((file) => file.path === "Solve.hs")).toMatchObject({
-				action: "append",
-				note: "New stubs are appended. The rest of Solve.hs stays.",
+				files: [...proposal.files, { path: "Draw.js", source: "export function mount() {}\n" }],
+				prompt: "A quiet courtyard.",
 			});
-			expect(acceptScaffold(store, 2025, 3, next)).toEqual({ ok: true });
-			const source = store.scaffoldFile("2025/3", "Solve.hs")?.source ?? "";
-			expect(source).toContain("answer _ = 0");
-			expect(source).not.toContain("answer _ = 9");
-			expect(source).toContain("passes _ _ = 0");
-		});
+		};
+		const seen: { ok: boolean; stage: ScaffoldStage }[] = [];
+		const pending = scaffoldStages(
+			complete,
+			"puzzle text",
+			new AbortController().signal,
+			() => {},
+			(result) => {
+				seen.push({ ok: result.ok, stage: result.stage });
+			},
+			undefined,
+			async () => PNG,
+		);
+		await allStarted;
+		expect(new Set(started)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
+		expect(users).toEqual(["puzzle text", "puzzle text", "puzzle text", "puzzle text"]);
+		release();
+		const finished = await pending;
+		expect(finished.ok).toBe(true);
+		expect(finished.proposal.files.map((file) => file.path)).toEqual(["Solve.hs"]);
+		expect(finished.proposal.picture).toBe(PNG);
+		expect(seen).toEqual(
+			expect.arrayContaining([
+				{ ok: true, stage: "solve" },
+				{ ok: false, stage: "parser" },
+				{ ok: false, stage: "tests" },
+				{ ok: true, stage: "picture" },
+			]),
+		);
+		expect(seen.find((item) => item.stage === "parser")).toEqual({ ok: false, stage: "parser" });
 	});
 
-	test("rejects a model file the app writes itself", () => {
-		expect(() =>
-			proposalFromModel(
-				JSON.stringify({
-					...proposal,
-					files: [...proposal.files, { path: "Export.hs", source: "module Export where\n" }],
-				}),
+	test("skips an edited solve or parser and still runs tests and picture", async () => {
+		const started: string[] = [];
+		const complete: ModelComplete = async ({ system, user }) => {
+			started.push(stageOf(system));
+			expect(user).toBe("puzzle");
+			expect(user).not.toContain("previous attempt");
+			return JSON.stringify({ ...proposal, prompt: "A quiet courtyard." });
+		};
+		const finished = await scaffoldStages(
+			complete,
+			"puzzle",
+			new AbortController().signal,
+			() => {},
+			() => {},
+			undefined,
+			async () => PNG,
+			{ solveEdited: true, parserEdited: true },
+		);
+		expect(started.sort()).toEqual(["picture", "tests"]);
+		expect(finished.proposal.files).toEqual([]);
+		expect(finished.proposal.fixtures).toEqual(proposal.fixtures);
+	});
+
+	test("a parent abort rejects the run", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		await expect(
+			scaffoldStages(
+				async () => {
+					throw new Error("called");
+				},
+				"puzzle",
+				controller.signal,
+				() => {},
+				() => {},
+				undefined,
+				async () => PNG,
 			),
-		).toThrow(/Export\.hs/);
+		).rejects.toThrow(/aborted/);
+	});
+
+	test("stopping one stage leaves the others running", async () => {
+		const tests = new AbortController();
+		tests.abort();
+		const started: string[] = [];
+		const results: ScaffoldStage[] = [];
+		await scaffoldStages(
+			async ({ system }) => {
+				started.push(stageOf(system));
+				return JSON.stringify({ ...proposal, prompt: "A quiet courtyard." });
+			},
+			"puzzle",
+			new AbortController().signal,
+			() => {},
+			(result) => {
+				if (!result.ok) results.push(result.stage);
+			},
+			(stage) => (stage === "tests" ? tests.signal : new AbortController().signal),
+			async () => PNG,
+		);
+		expect(started.sort()).toEqual(["parser", "picture", "solve"]);
+		expect(results).toEqual(["tests"]);
 	});
 });
+
+function stageOf(system: string): string {
+	const match = /Stage: (solve|parser|tests|picture)/.exec(system);
+	if (!match?.[1]) throw new Error("The scaffold prompt has no stage.");
+	return match[1];
+}
 
 function withStore(run: (store: Store) => void): void {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-scaffold-accept-"));

@@ -18,13 +18,13 @@ A local workshop for working an Advent of Code day, and a separate static site t
 
 The workshop counts down to unlock on a local clock, downloads that day's page and input when asked, and has a model scaffold the day. Karl writes the puzzle algorithm. The app runs his code in the browser. He copies an answer, submits it on adventofcode.com himself, and records the verdict here.
 
-Success for a day is a scaffold he accepts, fixtures that pass, an official-input answer he can copy, and a recorded verdict. The first rehearsal is one 2025 day, end to end, then a stop to decide what changes before the remaining days, a broader helper library, and the public site.
+Success for a day is a scaffold the model writes, fixtures that pass, an official-input answer he can copy, and a recorded verdict. The first rehearsal is one 2025 day, end to end, then a stop to decide what changes before the remaining days, a broader helper library, and the public site.
 
 ## Positioning
 
-The model scaffolds and does not solve. It may write the title, a parser, types, answer stubs, intermediate step stubs, fixtures for the full examples and for those steps, a prompt for the scenario picture, and an animation of the process the puzzle states. The animation plays an extracted example, the official input, or text the person pastes. It does not fill in the stubs. The app then requests that picture. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
+The model scaffolds and does not solve. It writes a parser, `part1` and `part2` stubs, fixtures, and a prompt for the scenario picture. It does not write an animation, and it does not fill in the stubs. The app then requests that picture. It does not produce the answer or a working solver, and a later scaffold does not overwrite a file the human has edited.
 
-Puzzle code is Haskell, compiled with GHC's wasm backend inside a Podman image defined in this repo, and run in the browser. The runner and the visualizations are TypeScript. Local puzzle data is SQLite.
+Puzzle code is Haskell, compiled with GHC's wasm backend inside a Podman image defined in this repo, and run in the browser. The runner is TypeScript. Local puzzle data is SQLite.
 
 The app is download-only. It never submits to adventofcode.com and it never calls a leaderboard.
 
@@ -36,7 +36,7 @@ Work continues in this repo on master. The `haskell` branch is history. The 2015
 
 Puzzle prose, personal inputs, examples, generated pictures, and fixtures stay in the gitignored local store `advent.db`. Scratch inputs are named local inputs and do not replace the cached official input. Part 2 is a second download of the page, after part 1, and only adds part 2 scaffolding.
 
-Karl accepts a diff of a scaffold before it is written. While the model works, the page shows its thinking. The local server calls the xAI API at `https://api.x.ai/v1`. The key is in the local database, and the page asks for it.
+The model writes the scaffold as each chat returns. While the model works, the page shows its thinking. The local server calls the xAI API at `https://api.x.ai/v1`. The key is in the local database, and the page asks for it.
 
 He copies the shown answer and submits it on adventofcode.com, then records correct, incorrect, high, or low. High and low apply when the answer is numeric. The app remembers every guess and warns when a guess is already known to be wrong.
 
@@ -48,7 +48,7 @@ The only adventofcode.com requests are GET of a day's page, at most once per par
 
 The host installs Podman and builds the repo's GHC wasm image. It does not install ghc-wasm-meta, Nix, GHCup, or a `~/.ghc-wasm` toolchain. Compiling a day mounts the source and writes the wasm artifact. The browser runs that artifact.
 
-On a scaffolded day, the working surface is one day. Karl edits the answer and step stubs, with syntax highlighting. The parser, the types, and the generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The day's animation is a separate surface. The public visualization site is out of this surface.
+On a scaffolded day, the working surface is one day. Karl edits `part1` and `part2`, with syntax highlighting. The parser, the types, and the generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The public visualization site is out of this surface.
 
 Private leaderboards are out of scope.
 
@@ -56,7 +56,7 @@ Private leaderboards are out of scope.
 
 The local app is named Workshop. Its look is taken from ~/source/who-do-i-have: a cream page, a Christmas red header, a gold rule, green accents, Mountains of Christmas for the day title and the wordmark, Inter for the year, dialog titles, labels, body, and the rendered puzzle part, a monospace face for code and for a stored page that has no article, and Bootstrap-icon snow that is hidden when the user prefers reduced motion. It does not copy adventofcode.com's design or its name.
 
-A day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid is the picture when the puzzle state is a field of cells, and it must run both in the local app and on the static site. Another shape is drawn on its own.
+A published day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid is the picture when the puzzle state is a field of cells, and it must run on the static site. Another shape is drawn on its own. The workshop does not play that drawing.
 
 Puzzle text and inputs are not republished.
 

@@ -17,6 +17,15 @@
         ],
         "createdAt": "2026-10-30T22:45:12.331Z",
         "reason": "Karl, 2026-10-29: Workshop page background is cream, taken from who-do-i-have and recorded in PRODUCT.md Brand Commitments"
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-12-02T00:24:46.087Z",
+        "reason": "Karl, 2026-10-29: Workshop page background is cream, taken from who-do-i-have and recorded in PRODUCT.md Brand Commitments"
       }
     ]
   }

@@ -1,7 +1,7 @@
 import { executeBench } from "./bench.js";
 import { guessPanel } from "./guesses.js";
 import { highlightHaskell } from "./highlight.js";
-import { scratchPane, withScratchExamples } from "./scratch.js";
+import { scratchPane } from "./scratch.js";
 import { renderSnow } from "./snow.js";
 import { runStdin } from "./wasm-run.js";
 
@@ -34,6 +34,35 @@ export async function runDownload(io, prompt, target) {
 	}
 }
 
+/** Download every target at once. A missing session opens the prompt once, then retries those targets together. */
+export async function runDownloads(io, prompt, targets) {
+	const list = Array.isArray(targets) ? [...targets] : [];
+	if (list.length === 0) return [];
+	const first = await Promise.all(list.map((target) => io.download(target)));
+	const pending = list.filter((_, index) => needsSession(first[index]));
+	if (pending.length === 0) return first;
+
+	prompt.open();
+	try {
+		while (true) {
+			const entered = await prompt.entry();
+			if (entered === null) {
+				return first.map((result) => (needsSession(result) ? { ok: false, reason: "cancelled" } : result));
+			}
+			const saved = await io.saveSession(entered);
+			if (!saved.ok) {
+				prompt.showError(saved.message ?? "That session cookie was refused.");
+				continue;
+			}
+			const again = await Promise.all(pending.map((target) => io.download(target)));
+			let retry = 0;
+			return first.map((result) => (needsSession(result) ? again[retry++] : result));
+		}
+	} finally {
+		prompt.close();
+	}
+}
+
 export function formatClock(ms) {
 	const total = Math.max(0, Math.floor(ms / 1000));
 	const minutes = Math.floor(total / 60);
@@ -54,9 +83,9 @@ export function scaffoldLabel(update, previous = "Asking the model") {
 }
 
 function stageLabel(stage) {
-	if (stage === "stubs") return "the stubs";
+	if (stage === "solve") return "Solve.hs";
+	if (stage === "parser") return "the parser";
 	if (stage === "tests") return "the tests";
-	if (stage === "drawing") return "the visualization";
 	if (stage === "picture") return "the picture";
 	return "";
 }
@@ -68,10 +97,10 @@ export function scaffoldCount(update) {
 	return written > 0 ? `${written.toLocaleString("en-US")} characters` : "";
 }
 
-export const THINKING_STAGES = ["stubs", "tests", "drawing", "picture"];
+export const THINKING_STAGES = ["solve", "parser", "tests", "picture"];
 
 export function emptyThinking() {
-	return { stubs: "", tests: "", drawing: "", picture: "" };
+	return { solve: "", parser: "", tests: "", picture: "" };
 }
 
 /** Add one thinking chunk to that stage's own trace. Other stages stay as they are. */
@@ -87,10 +116,18 @@ export function noteThinking(traces, update) {
 	};
 }
 
-const COLLAPSIBLE_THINKING = new Set(["stubs", "tests"]);
+const COLLAPSIBLE_THINKING = new Set(THINKING_STAGES);
+
+const THINKING_TITLES = {
+	solve: "Solve.hs",
+	parser: "Parser",
+	tests: "Tests",
+	picture: "Picture",
+};
 
 /** Paint the four traces. A running stage stays visible, with its stop control, before any thinking arrives. */
 export function paintStageThinking(doc, traces, active, running = []) {
+	ensureThinkingStages(doc);
 	const current = traces ?? emptyThinking();
 	const live = Array.isArray(running) ? running : [];
 	for (const stage of THINKING_STAGES) {
@@ -103,16 +140,13 @@ export function paintStageThinking(doc, traces, active, running = []) {
 			section.classList?.toggle?.("is-active", stage === active && shown);
 			const stop = section.querySelector?.("[data-stop]");
 			if (stop) stop.hidden = !going;
-			if (COLLAPSIBLE_THINKING.has(stage)) syncThinkingOpen(section, shown, stage === active && shown);
+			if (COLLAPSIBLE_THINKING.has(stage)) syncThinkingOpen(section, shown, going);
 		}
 		paintThinking(doc.getElementById?.(`scaffold-thinking-${stage}`), text);
 	}
 }
 
-/**
- * Stubs and tests open when that stage starts thinking.
- * A region the user closed, or one that already finished, stays closed until the trace is cleared.
- */
+/** Open a stage while it is running. A region the user closed stays closed until the trace is cleared. */
 function syncThinkingOpen(section, hasText, live) {
 	if (!hasText) {
 		section.open = false;
@@ -124,13 +158,48 @@ function syncThinkingOpen(section, hasText, live) {
 	section.open = true;
 }
 
-/** Close stubs or tests once that stage has finished. Later tokens do not open it again. */
+/** Close a stage once it has finished. Later tokens do not open it again. */
 export function collapseThinkingStage(doc, stage) {
 	if (!COLLAPSIBLE_THINKING.has(stage)) return;
 	const section = doc.getElementById?.(`scaffold-stage-${stage}`);
 	if (!section) return;
 	section.open = false;
 	if (section.dataset) section.dataset.thinkingLive = "live";
+}
+
+function ensureThinkingStages(doc) {
+	const root = doc.getElementById?.("scaffold-thinking");
+	if (!root || typeof doc.createElement !== "function") return;
+	if (THINKING_STAGES.every((stage) => doc.getElementById(`scaffold-stage-${stage}`))) return;
+	root.replaceChildren?.();
+	for (const stage of THINKING_STAGES) {
+		const section = doc.createElement("details");
+		section.id = `scaffold-stage-${stage}`;
+		section.className = "thinking-stage";
+		section.hidden = true;
+		const summary = doc.createElement("summary");
+		summary.className = "thinking-label";
+		const title = doc.createElement("span");
+		title.className = "thinking-title";
+		const name = doc.createElement("span");
+		name.textContent = THINKING_TITLES[stage];
+		const stop = doc.createElement("button");
+		stop.type = "button";
+		stop.className = "thinking-stop";
+		stop.dataset.stop = stage;
+		stop.hidden = true;
+		stop.setAttribute?.("aria-label", `Stop ${stageLabel(stage)}`);
+		stop.textContent = "Stop";
+		title.append(name, stop);
+		summary.append(title);
+		const pre = doc.createElement("pre");
+		pre.id = `scaffold-thinking-${stage}`;
+		pre.className = "thinking";
+		pre.hidden = true;
+		pre.setAttribute?.("aria-label", `Thinking about ${stageLabel(stage)}`);
+		section.append(summary, pre);
+		root.append(section);
+	}
 }
 
 /** Show the model's thinking. A long trace keeps the newest part. */
@@ -274,7 +343,7 @@ export function render(doc, state, session = {}) {
 	next.dataset.year = state.next ? String(state.next.year) : "";
 	next.dataset.day = state.next ? String(state.next.day) : "";
 
-	const scaffold = !state.locked && state.scaffold?.parts?.length ? state.scaffold : null;
+	const scaffold = !state.locked && state.scaffold ? state.scaffold : null;
 	parkRun(doc);
 	const run = doc.getElementById("run");
 	if (run) {
@@ -293,7 +362,6 @@ export function render(doc, state, session = {}) {
 	const keptParser = parserChrome(panel);
 	const hoogle = readHoogle(doc);
 	panel.className = state.locked ? "card" : "bench-panel";
-	parkDrawing(doc);
 	panel.replaceChildren();
 	if (state.locked) {
 		const countdown = doc.createElement("p");
@@ -310,9 +378,6 @@ export function render(doc, state, session = {}) {
 	if (session.keepNotice !== true) {
 		const notice = doc.getElementById("notice");
 		notice.textContent = state.throttle ? `${state.throttle.timeLeft} left before the next request.` : "";
-	}
-	if (typeof session.onDrawing === "function") {
-		session.onDrawing(drawingSource(session.review, state.scaffold?.drawing));
 	}
 	syncPictureBox(doc);
 }
@@ -424,7 +489,7 @@ export function describeResult(result) {
 }
 
 function pictureRedoDisabled(session) {
-	return session.picturing === true || session.scaffolding === true || session.accepting === true || session.running === true;
+	return session.picturing === true || session.scaffolding === true || session.running === true;
 }
 
 function scenarioPicture(doc, picture) {
@@ -507,20 +572,6 @@ function pictureButton(doc, hasPicture, redo) {
 	return button;
 }
 
-function visualizationPane(doc, source) {
-	const pane = doc.createElement("section");
-	pane.id = "viz-pane";
-	pane.className = "viz-pane";
-	pane.append(drawingSlot(doc));
-	if (source === "") {
-		const empty = doc.createElement("p");
-		empty.className = "viz-empty";
-		empty.textContent = "This day has no visualization yet.";
-		pane.append(empty);
-	}
-	return pane;
-}
-
 export function pictureSrc(picture) {
 	const mime = typeof picture === "string" && picture.startsWith("/9j/") ? "image/jpeg" : "image/png";
 	return `data:${mime};base64,${picture}`;
@@ -552,6 +603,15 @@ function pictureLabel(hasPicture, busy) {
 	return hasPicture ? "Regenerate picture" : "Make the picture";
 }
 
+function storedSolve(scaffold) {
+	const solve = scaffold?.solve;
+	return typeof solve === "string" ? solve : "";
+}
+
+function hasSolve(scaffold) {
+	return storedSolve(scaffold) !== "";
+}
+
 function dayPage(doc, state, session, scaffold, running) {
 	const columns = doc.createElement("div");
 	columns.className = "day-columns";
@@ -559,6 +619,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	rail.className = "day-rail";
 	const work = doc.createElement("div");
 	work.className = "day-work";
+	const ready = hasSolve(scaffold);
 	const hasPicture = typeof state.picture === "string" && state.picture.length > 0;
 	const pictureRedo = {
 		busy: session.picturing === true,
@@ -567,36 +628,25 @@ function dayPage(doc, state, session, scaffold, running) {
 	const picture = state.part1 !== null ? scenarioPicture(doc, state.picture) : null;
 	if (picture) rail.append(picture);
 	const title = puzzleTitle(state.part1Html);
-	if (title !== "") {
-		const heading = doc.createElement("h2");
-		heading.id = "puzzle-title";
-		heading.className = "puzzle-title";
-		heading.textContent = title;
-		work.append(heading);
-	}
+	const heading = title === "" ? null : puzzleHeading(doc, title);
 
-	if (!scaffold) {
+	if (!ready) {
 		const actions = railActions(doc);
 		for (const button of downloadButtons(doc, state, running)) actions.append(button);
 		if (state.part1 !== null) actions.append(scaffoldButton(doc, session.scaffolding === true, false));
 		if (picture) actions.append(pictureButton(doc, hasPicture, pictureRedo));
 		if (actions.children.length > 0) rail.append(actions);
-		if (session.review) work.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
-		if (session.scaffolding !== true) {
-			const reading = puzzleReading(doc, state, null);
-			if (reading) work.append(reading);
-			if (state.input != null) work.append(inputReading(doc, state.input));
-			const empty = doc.createElement("p");
-			empty.id = "no-scaffold";
-			empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
-			work.append(empty);
-		}
+		if (heading) work.append(heading);
+		const empty = doc.createElement("p");
+		empty.id = "no-scaffold";
+		empty.textContent = "This day has no scaffold yet, so there is nothing to edit.";
+		work.append(empty);
 		columns.append(rail, work);
 		return columns;
 	}
 
 	const part = selectedPart(scaffold, session);
-	const view = session.view === "drawing" ? "drawing" : "part";
+	const view = session.view === "cases" ? "cases" : "part";
 	rail.append(partTabs(doc, scaffold, part, running, view));
 	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
@@ -604,20 +654,23 @@ function dayPage(doc, state, session, scaffold, running) {
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
 	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
 	rail.append(actions);
-	if (view === "drawing") {
-		work.append(visualizationPane(doc, drawingSource(session.review, state.scaffold?.drawing)));
+	if (view === "cases") {
+		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
 	} else {
+		if (heading) work.append(heading);
 		work.append(solveCard(doc, scaffold, session, part));
+		if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
 	}
-	const reading = puzzleReading(doc, state, part, "description");
-	if (reading) work.append(reading);
-	work.append(parserStrip(doc, scaffold.parser));
-	if (session.review) work.append(renderReview(doc, session.review, session.accepting === true, session.feedback ?? ""));
-	const cases = doc.createElement("aside");
-	cases.className = "day-cases";
-	cases.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
-	columns.append(rail, work, cases);
+	columns.append(rail, work);
 	return columns;
+}
+
+function puzzleHeading(doc, title) {
+	const heading = doc.createElement("h2");
+	heading.id = "puzzle-title";
+	heading.className = "puzzle-title";
+	heading.textContent = title;
+	return heading;
 }
 
 function railActions(doc) {
@@ -679,35 +732,44 @@ function restoreHoogle(doc, draft) {
 
 function downloadButtons(doc, state, running) {
 	const buttons = [];
-	if (state.canDownloadPart1) buttons.push(action(doc, "Download part 1", "page", 1));
+	if (state.canDownloadPart1 || state.canDownloadInput) buttons.push(action(doc, "Download part 1", "part1"));
 	if (state.canDownloadPart2) buttons.push(action(doc, "Download part 2", "page", 2));
-	if (state.canDownloadInput) buttons.push(action(doc, "Download input", "input"));
 	for (const button of buttons) button.disabled = running;
 	return buttons;
 }
 
+function solveText(scaffold, session) {
+	if (typeof session.solve === "string") return session.solve;
+	return storedSolve(scaffold);
+}
+
 function solveCard(doc, scaffold, session, part) {
 	const running = session.running === true;
-	const shared = typeof scaffold.solve === "string";
-	const stub = shared
-		? (typeof session.solve === "string" ? session.solve : scaffold.solve)
-		: (session.stubs?.[part] ?? scaffold.parts.find((item) => item.part === part)?.stub ?? "");
+	const source = solveText(scaffold, session);
+	const result = session.results?.[part] ?? null;
 	const stubCard = doc.createElement("section");
 	stubCard.className = "stub-card is-focus";
 	const head = doc.createElement("div");
 	head.className = "stub-head";
 	const stubHeading = doc.createElement("h2");
-	stubHeading.textContent = shared ? "Solve.hs" : "Stub";
+	stubHeading.textContent = "Solve.hs";
 	head.append(stubHeading);
 	const run = doc.getElementById("run");
 	if (run) {
 		run.hidden = false;
-		run.disabled = running || session.scaffolding === true || session.accepting === true || session.picturing === true;
+		run.disabled = running || parserSource(scaffold) === "" || source === "";
 		run.textContent = running ? "Compiling" : "Compile and run";
 		run.className = running ? "action is-working" : "action";
 		if (running) run.setAttribute?.("aria-busy", "true");
 		else run.removeAttribute?.("aria-busy");
 		head.append(run);
+	}
+	if (result?.reason === "compile") {
+		const note = doc.createElement("p");
+		note.id = "compile-notice";
+		note.className = "compile-notice";
+		note.textContent = "The compile failed.";
+		head.append(note);
 	}
 	const editor = doc.createElement("div");
 	editor.className = "stub-editor";
@@ -715,37 +777,49 @@ function solveCard(doc, scaffold, session, part) {
 	highlight.id = "stub-highlight";
 	highlight.className = "stub-highlight";
 	highlight.setAttribute?.("aria-hidden", "true");
-	highlight.innerHTML = `${highlightHaskell(stub)}\n`;
+	highlight.innerHTML = `${highlightHaskell(source)}\n`;
 	const input = doc.createElement("textarea");
 	input.id = "stub";
 	input.className = "stub-input";
-	input.value = stub;
+	input.value = source;
 	input.readOnly = running;
 	input.spellcheck = false;
-	input.setAttribute?.("aria-label", shared ? "Solve.hs" : "Answer stub");
+	input.setAttribute?.("aria-label", "Solve.hs");
 	editor.append(highlight, input);
-	stubCard.append(head, editor);
+	stubCard.append(head, editor, outputWindow(doc, result));
 	return stubCard;
+}
+
+function outputWindow(doc, result) {
+	const details = doc.createElement("details");
+	details.id = "run-output";
+	const summary = doc.createElement("summary");
+	summary.textContent = "Output";
+	const stdout = doc.createElement("pre");
+	stdout.id = "run-stdout";
+	const stderr = doc.createElement("pre");
+	stderr.id = "run-stderr";
+	if (result?.reason === "compile") {
+		stdout.textContent = "";
+		stderr.textContent = typeof result.output === "string" ? result.output : "";
+	} else {
+		stdout.textContent = typeof result?.stdout === "string" ? result.stdout : "";
+		stderr.textContent = typeof result?.stderr === "string" ? result.stderr : "";
+	}
+	details.append(summary, stdout, stderr);
+	return details;
 }
 
 function casePane(doc, scaffold, session, part, officialInput, state) {
 	const running = session.running === true;
 	const result = session.results?.[part] ?? null;
-	const fixtures = scaffold.fixtures.filter((fixture) => fixture.part === part);
+	const fixtures = (scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 	const picked = caseSelection(session.picked?.[part], fixtures, officialInput != null);
-	if (result?.reason === "compile") {
-		const error = doc.createElement("section");
-		error.className = "compile-error";
-		error.setAttribute?.("role", "alert");
-		const heading = doc.createElement("h2");
-		heading.textContent = "Compile error";
-		const pre = doc.createElement("pre");
-		pre.id = "compile-error";
-		pre.textContent = result.output || "The compile failed.";
-		error.append(heading, pre);
-		return error;
-	}
 	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part);
+}
+
+function parserSource(scaffold) {
+	return typeof scaffold?.parser === "string" ? scaffold.parser : "";
 }
 
 function parserStrip(doc, source) {
@@ -755,8 +829,7 @@ function parserStrip(doc, source) {
 	summary.textContent = "Parser and types · read only";
 	const parser = doc.createElement("pre");
 	parser.id = "parser";
-	const parserText = source.trim() === "" ? "The parser is not in the store yet." : source;
-	parser.innerHTML = highlightHaskell(parserText);
+	parser.innerHTML = highlightHaskell(source);
 	strip.append(summary, parser);
 	return strip;
 }
@@ -796,10 +869,24 @@ function isParserStrip(node) {
 	return typeof node.className === "string" && node.className.split(/\s+/).includes("parser-strip");
 }
 
+function isCallFixture(fixture) {
+	return typeof fixture?.call === "string" && fixture.call !== "";
+}
+
 function caseSelection(saved, fixtures, hasInput) {
 	const chosen = {};
-	for (const fixture of fixtures) chosen[fixture.name] = saved?.fixtures?.[fixture.name] !== false;
+	for (const fixture of fixtures) {
+		if (isCallFixture(fixture)) continue;
+		chosen[fixture.name] = saved?.fixtures?.[fixture.name] !== false;
+	}
 	return { fixtures: chosen, official: Boolean(hasInput) && saved?.official !== false };
+}
+
+/** Fixtures Compile and run sends. A call fixture is shown and never included. */
+export function casesToRun(fixtures, saved, hasInput) {
+	const list = Array.isArray(fixtures) ? fixtures : [];
+	const picked = caseSelection(saved, list, hasInput);
+	return list.filter((fixture) => !isCallFixture(fixture) && picked.fixtures[fixture.name] === true);
 }
 
 function partTab(doc, part, selected, scaffolded, running) {
@@ -822,7 +909,8 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 	heading.textContent = "test cases";
 	section.append(heading);
 	const hasInput = officialInput != null;
-	const flags = fixtures.map((fixture) => picked.fixtures[fixture.name] === true);
+	const runnable = fixtures.filter((fixture) => !isCallFixture(fixture));
+	const flags = runnable.map((fixture) => picked.fixtures[fixture.name] === true);
 	if (hasInput) flags.push(picked.official === true);
 	const on = flags.filter(Boolean).length;
 	const selectable = flags.length;
@@ -845,6 +933,10 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 		section.append(empty);
 	}
 	for (const fixture of fixtures) {
+		if (isCallFixture(fixture)) {
+			section.append(callFixture(doc, fixture));
+			continue;
+		}
 		const judged = result?.fixtures?.find((item) => item.name === fixture.name);
 		const body = doc.createElement("div");
 		body.className = "test-case-body";
@@ -875,6 +967,18 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 	section.append(officialCase(doc, officialInput, result, picked.official === true, running, state, session, part));
 	section.append(scratchPane(doc, scratchSpec(state, session, part, result, running)));
 	return section;
+}
+
+function callFixture(doc, fixture) {
+	const block = doc.createElement("article");
+	block.className = "test-case call-only";
+	const title = doc.createElement("h3");
+	title.textContent = fixture.name;
+	const note = doc.createElement("p");
+	note.className = "call-note";
+	note.textContent = "Shown only. Not run.";
+	block.append(title, field(doc, "Call", fixture.call, ""), field(doc, "Expected", fixture.expected, ""), note);
+	return block;
 }
 
 function partGuesses(state, part) {
@@ -1021,328 +1125,33 @@ function scaffoldButton(doc, scaffolding, again) {
 	return button;
 }
 
-function renderReview(doc, review, acceptDisabled, feedback = "") {
-	const section = doc.createElement("section");
-	section.id = "scaffold-review";
-	const heading = doc.createElement("h2");
-	heading.textContent = "Scaffold";
-	section.append(heading);
-
-	const refused = doc.createElement("p");
-	refused.id = "scaffold-refused";
-	refused.setAttribute?.("role", "alert");
-	refused.textContent = review.diff?.refusal ?? "";
-	section.append(refused);
-
-	let sawDrawing = false;
-	for (const file of review.diff?.files ?? []) {
-		const block = doc.createElement("article");
-		const title = doc.createElement("h3");
-		title.textContent = `${file.path} · ${fileLabel(file.action)}`;
-		block.append(title);
-		if (file.note) {
-			const note = doc.createElement("p");
-			note.textContent = file.note;
-			block.append(note);
-		}
-		const pre = doc.createElement("pre");
-		pre.id = `diff-${file.path}`;
-		pre.className = "diff";
-		for (const line of file.lines ?? []) {
-			const row = doc.createElement("div");
-			row.className = line.kind === "add" ? "diff-add" : line.kind === "del" ? "diff-del" : "diff-same";
-			const prefix = line.kind === "add" ? "+ " : line.kind === "del" ? "- " : "  ";
-			row.textContent = `${prefix}${line.text}`;
-			pre.append(row);
-		}
-		block.append(pre);
-		if (file.path === "Draw.js") {
-			block.append(drawingSlot(doc));
-			sawDrawing = true;
-		}
-		section.append(block);
-	}
-
-	const fixtures = doc.createElement("section");
-	const fixtureHeading = doc.createElement("h3");
-	fixtureHeading.textContent = "Fixtures";
-	fixtures.append(fixtureHeading);
-	const fixtureList = doc.createElement("ul");
-	fixtureList.id = "scaffold-fixtures";
-	for (const fixture of review.diff?.fixtures ?? []) {
-		const item = doc.createElement("li");
-		const via = fixture.call ? ` · ${fixture.call}` : "";
-		item.textContent = `Part ${fixture.part} · ${fixture.name}${via} · expected ${fixture.expected}`;
-		fixtureList.append(item);
-	}
-	if ((review.diff?.fixtures ?? []).length === 0) {
-		const empty = doc.createElement("p");
-		empty.textContent = "No fixtures.";
-		fixtures.append(empty);
-	}
-	fixtures.append(fixtureList);
-	section.append(fixtures);
-
-	if (review.proposal?.picture) {
-		const image = doc.createElement("img");
-		image.id = "scaffold-picture";
-		image.alt = "Scenario picture";
-		image.src = pictureSrc(review.proposal.picture);
-		section.append(image);
-	}
-
-	if (!sawDrawing && drawingSource(review, "") !== "") section.append(drawingSlot(doc));
-
-	const accept = doc.createElement("button");
-	accept.id = "scaffold-accept";
-	accept.type = "button";
-	accept.className = "action";
-	accept.dataset.scaffold = "accept";
-	accept.disabled = acceptDisabled === true;
-	accept.textContent = "Accept";
-	section.append(accept);
-
-	const retry = doc.createElement("div");
-	retry.className = "scaffold-retry";
-	const help = doc.createElement("p");
-	help.id = "scaffold-retry-help";
-	help.textContent = "Files and fixtures stay unstored until you accept. You can say what should change, then try again.";
-	const label = doc.createElement("label");
-	label.htmlFor = "scaffold-feedback";
-	label.textContent = "What should change?";
-	const note = doc.createElement("textarea");
-	note.id = "scaffold-feedback";
-	note.value = typeof feedback === "string" ? feedback : "";
-	note.maxLength = 4000;
-	note.disabled = acceptDisabled === true;
-	note.setAttribute?.("aria-describedby", "scaffold-retry-help");
-	const again = doc.createElement("button");
-	again.id = "scaffold-retry";
-	again.type = "button";
-	again.className = "action";
-	again.dataset.scaffold = "retry";
-	again.disabled = acceptDisabled === true;
-	again.textContent = "Try again";
-	retry.append(help, label, note, again);
-	section.append(retry);
-	return section;
-}
-
-function fileLabel(action) {
-	if (action === "add") return "new";
-	if (action === "replace") return "replace";
-	if (action === "keep") return "left as it is";
-	if (action === "append") return "appended";
-	if (action === "blocked") return "edited";
-	return "unchanged";
-}
-
-function drawingSlot(doc) {
-	const slot = doc.createElement("div");
-	slot.id = "draw-preview-slot";
-	return slot;
-}
-
-const EXAMPLE_GLYPHS = [".", "#", "o", "+"];
-const EXAMPLE_FRAMES = 6;
-const EXAMPLE_ROWS = 4;
-const EXAMPLE_COLS = 5;
-
-/** Made-up frames for a drawing that still reads sample.frames. Not a puzzle and not a solution. */
-export function exampleSample(random = Math.random) {
-	const frames = [];
-	for (let index = 0; index < EXAMPLE_FRAMES; index += 1) {
-		const cells = [];
-		for (let row = 0; row < EXAMPLE_ROWS; row += 1) {
-			const line = [];
-			for (let col = 0; col < EXAMPLE_COLS; col += 1) {
-				line.push(EXAMPLE_GLYPHS[Math.floor(random() * EXAMPLE_GLYPHS.length) % EXAMPLE_GLYPHS.length]);
-			}
-			cells.push(line);
-		}
-		frames.push({
-			cells,
-			marker: {
-				row: Math.floor(random() * EXAMPLE_ROWS) % EXAMPLE_ROWS,
-				col: Math.floor(random() * EXAMPLE_COLS) % EXAMPLE_COLS,
-			},
-		});
-	}
-	const values = Array.from({ length: 4 }, () => Math.floor(random() * 10) % 10);
-	return { frames, values };
-}
-
-function examplesFrom(fixtures) {
-	if (!Array.isArray(fixtures)) return [];
-	const examples = [];
-	const seen = new Set();
-	for (const fixture of fixtures) {
-		if (typeof fixture?.input !== "string" || fixture.input === "") continue;
-		if (typeof fixture.call === "string" && fixture.call !== "") continue;
-		const part = fixture.part === 1 || fixture.part === 2 ? fixture.part : null;
-		const name = typeof fixture.name === "string" && fixture.name.trim() !== "" ? fixture.name.trim() : "Example";
-		const label = part === null ? name : `Part ${part} · ${name}`;
-		const key = `${label}\n${fixture.input}`;
-		if (seen.has(key)) continue;
-		seen.add(key);
-		examples.push({ name: label, input: fixture.input });
-	}
-	return examples;
-}
-
-/** Examples and the official input for the player. Frames stay for an older drawing. */
-export function drawingSample(state, review, random = Math.random) {
-	const proposed = examplesFrom(review?.proposal?.fixtures);
-	const stored = examplesFrom(state?.scaffold?.fixtures);
-	const official = typeof state?.input === "string" && state.input !== "" ? state.input : null;
-	return withScratchExamples(
-		{
-			...exampleSample(random),
-			examples: proposed.length > 0 ? proposed : stored,
-			official,
-		},
-		Array.isArray(state?.scratches) ? state.scratches : [],
-	);
-}
-
-/** Identity of the inputs a drawing plays. Frames are left out, so a new random grid does not restart the player. */
-export function drawingInputsKey(sample) {
-	const examples = Array.isArray(sample?.examples) ? sample.examples : [];
-	const lines = examples.map((item) => `${item?.name ?? ""}\n${item?.input ?? ""}`);
-	const scratches = Array.isArray(sample?.scratches) ? sample.scratches : [];
-	const extra = scratches.map((item) => `${item?.name ?? ""}\n${item?.input ?? ""}`);
-	return `${lines.join("\n---\n")}\n====\n${typeof sample?.official === "string" ? sample.official : ""}\n####\n${extra.join("\n---\n")}`;
-}
-
-/** The proposal's Draw.js wins. A stored file is the example after that proposal is gone. */
-export function drawingSource(review, stored) {
-	const files = review?.proposal?.files;
-	if (Array.isArray(files)) {
-		const found = files.find((file) => file?.path === "Draw.js");
-		if (typeof found?.source === "string" && found.source.trim() !== "") return found.source;
-	}
-	if (typeof stored === "string" && stored.trim() !== "") return stored;
-	return "";
-}
-
-/** What to say when Draw.js fails to start. A bare ReferenceError is not enough. */
-export function drawingFailureCopy(message) {
-	const title = "The visualization did not start.";
-	if (message === "root is not defined") {
-		return {
-			title,
-			detail: "The drawing uses root before mount gives it a place to draw.",
-		};
-	}
-	return { title, detail: message || "This drawing did not start." };
-}
-
-/** Blob modules do not resolve a root-relative import, so /grid.js becomes an absolute URL. */
-export function drawingModuleSource(source, gridUrl) {
-	return source.replaceAll(/from\s+["']\/grid\.js["']/g, `from ${JSON.stringify(gridUrl)}`);
-}
-
-export function mountDrawing(root, mount, sample, doc = root.ownerDocument) {
-	if (!doc?.createElement) throw new Error("The drawing needs a document.");
-	const note = doc.createElement("p");
-	note.id = "draw-note";
-	note.className = "draw-note";
-	note.textContent = "Plays the input you pick. Not the Haskell solution.";
-	const stage = doc.createElement("div");
-	stage.id = "draw-stage";
-	stage.className = "draw-stage";
-	root.replaceChildren(note, stage);
-	return mount(stage, { sample });
-}
-
-/** Keep the live example outside the panel so a re-render does not restart it. */
-function parkDrawing(doc) {
-	const preview = doc.getElementById("draw-preview");
-	const hold = doc.getElementById("draw-hold");
-	if (preview && hold && preview.parentElement !== hold) hold.append(preview);
-}
-
-export async function openDrawing(source, gridUrl) {
-	const rewritten = drawingModuleSource(source, gridUrl);
-	const blob = new Blob([rewritten], { type: "text/javascript" });
-	const url = URL.createObjectURL(blob);
-	try {
-		return await import(/* @vite-ignore */ url);
-	} finally {
-		URL.revokeObjectURL(url);
-	}
-}
-
-function stored(doc, label, text, html, open) {
-	const block = doc.createElement("details");
-	block.className = "stored";
-	if (open) block.open = true;
-	const heading = doc.createElement("summary");
-	heading.textContent = label;
-	if (typeof html === "string" && html !== "") {
-		const view = doc.createElement("div");
-		view.className = "part-html";
-		view.innerHTML = html;
-		block.append(heading, view);
-		return block;
-	}
-	const pre = doc.createElement("pre");
-	pre.textContent = text;
-	block.append(heading, pre);
-	return block;
-}
-
-function puzzleReading(doc, state, part, mode) {
-	const parts = [];
-	if (state.part1 !== null) parts.push({ n: 1, text: state.part1, html: state.part1Html });
-	if (state.part2 !== null) parts.push({ n: 2, text: state.part2, html: state.part2Html });
-	const shown = part === 1 || part === 2 ? parts.filter((item) => item.n === part) : parts;
-	if (shown.length === 0) return null;
-	const block = doc.createElement("div");
-	block.className = "puzzle-reading";
-	const named = mode === "description";
-	for (const item of shown) block.append(stored(doc, named ? "description" : `Part ${item.n}`, item.text, item.html, !named));
-	return block;
-}
-
-function inputReading(doc, input) {
-	const block = doc.createElement("div");
-	block.className = "input-reading";
-	block.append(stored(doc, inputLabel(input), input, null, true));
-	return block;
-}
-
-function inputLabel(input) {
-	const lines = input.endsWith("\n") ? input.split("\n").length - 1 : input.split("\n").length;
-	const count = Math.max(lines, input === "" ? 0 : 1);
-	return `Your input · ${count} ${count === 1 ? "line" : "lines"}`;
-}
-
 function selectedPart(scaffold, session) {
-	const parts = new Set(scaffold.parts.map((part) => part.part));
-	return parts.has(session.part) ? session.part : (scaffold.parts[0]?.part ?? 1);
+	const listed = scaffold?.parts ?? [];
+	const parts = new Set(listed.map((part) => part.part));
+	if (parts.has(session.part)) return session.part;
+	return listed[0]?.part ?? 1;
 }
 
 function partTabs(doc, scaffold, part, running, view = "part") {
-	const parts = new Set(scaffold.parts.map((item) => item.part));
+	const parts = new Set((scaffold?.parts ?? []).map((item) => item.part));
 	const tabs = doc.createElement("div");
 	tabs.className = "part-tabs";
 	tabs.setAttribute?.("role", "tablist");
 	tabs.setAttribute?.("aria-label", "Day");
 	tabs.append(
-		partTab(doc, 1, view === "part" && part === 1, parts.has(1), running),
+		partTab(doc, 1, view === "part" && part === 1, parts.size === 0 || parts.has(1), running),
 		partTab(doc, 2, view === "part" && part === 2, parts.has(2), running),
-		drawingTab(doc, view === "drawing", running),
+		casesTab(doc, view === "cases", running),
 	);
 	return tabs;
 }
 
-function drawingTab(doc, selected, running) {
+function casesTab(doc, selected, running) {
 	const button = doc.createElement("button");
 	button.type = "button";
-	button.id = "tab-drawing";
-	button.dataset.partTab = "drawing";
-	button.textContent = "Visualization";
+	button.id = "tab-cases";
+	button.dataset.partTab = "cases";
+	button.textContent = "Test cases";
 	button.disabled = running;
 	button.setAttribute?.("role", "tab");
 	button.setAttribute?.("aria-selected", selected ? "true" : "false");
@@ -1356,6 +1165,7 @@ function parkRun(doc) {
 }
 
 function boot(doc) {
+	ensureThinkingStages(doc);
 	const prompt = createSessionPrompt(doc);
 	const keyPrompt = createKeyPrompt(doc);
 	let state = null;
@@ -1376,11 +1186,7 @@ function boot(doc) {
 		scratchDraft: "",
 		scratchName: "",
 	};
-	let review = null;
 	let scaffolding = false;
-	let accepting = false;
-	let acceptedThisRun = false;
-	let pendingStages = null;
 	let waitTimer = 0;
 	let waitLabel = "Asking the model";
 	let waitDetail = "";
@@ -1389,15 +1195,9 @@ function boot(doc) {
 	let thinkingActive = "";
 	let thinkingGen = 0;
 	let thinkingQueued = false;
-	let feedbackNote = "";
-	let retryPayload = null;
 	let scaffoldGen = 0;
 	let scaffoldAbort = null;
-	let drawingToken = 0;
-	let drawingShown = "";
-	let drawingInputsShown = "";
-	let drawingLoading = false;
-	let drawingPlay = null;
+	let refreshGen = 0;
 	let picturing = false;
 	let pictureOffer = false;
 	let pictureGen = 0;
@@ -1431,23 +1231,13 @@ function boot(doc) {
 		}
 		const redo = event.target.closest?.("[data-picture='redo']");
 		if (redo) {
-			if (redo.disabled || picturing || scaffolding || accepting || bench.running) return;
+			if (redo.disabled || picturing || scaffolding || bench.running) return;
 			void beginPicture();
 			return;
 		}
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
 		if (scaffoldAction) {
-			if (scaffoldAction.dataset.scaffold === "accept") {
-				if (scaffoldAction.disabled || accepting || bench.running) return;
-				void beginAccept();
-				return;
-			}
-			if (scaffoldAction.dataset.scaffold === "retry") {
-				if (scaffoldAction.disabled || accepting || bench.running) return;
-				beginRetry();
-				return;
-			}
-			if (scaffoldAction.disabled || busy || bench.running || accepting) return;
+			if (scaffoldAction.disabled || busy || bench.running) return;
 			void beginScaffold();
 			return;
 		}
@@ -1491,7 +1281,7 @@ function boot(doc) {
 		const tab = event.target.closest?.("[data-part-tab]");
 		if (tab) {
 			if (tab.disabled || bench.running) return;
-			if (tab.dataset.partTab === "drawing") bench.view = "drawing";
+			if (tab.dataset.partTab === "cases") bench.view = "cases";
 			else {
 				bench.view = "part";
 				bench.part = Number(tab.dataset.partTab);
@@ -1512,14 +1302,17 @@ function boot(doc) {
 		const input = event.target;
 		if (!input?.dataset || bench.running || !state?.scaffold) return;
 		const part = bench.part;
-		const fixtures = state.scaffold.fixtures.filter((item) => item.part === part);
+		const fixtures = (state.scaffold.fixtures ?? []).filter((item) => item.part === part);
 		const hasInput = state.input != null;
 		if (!bench.picked[part]) bench.picked[part] = { fixtures: {} };
 		const saved = bench.picked[part];
 		if (!saved.fixtures) saved.fixtures = {};
 		if (input.dataset.selectAll) {
 			const on = input.checked === true;
-			for (const fixture of fixtures) saved.fixtures[fixture.name] = on;
+			for (const fixture of fixtures) {
+				if (isCallFixture(fixture)) continue;
+				saved.fixtures[fixture.name] = on;
+			}
 			if (hasInput) saved.official = on;
 			paintSession();
 			return;
@@ -1533,10 +1326,6 @@ function boot(doc) {
 	});
 
 	doc.getElementById("panel").addEventListener("input", (event) => {
-		if (event.target?.id === "scaffold-feedback") {
-			feedbackNote = event.target.value;
-			return;
-		}
 		if (event.target?.id === "guess-answer") {
 			const part = bench.part;
 			const draft = event.target.value;
@@ -1599,6 +1388,15 @@ function boot(doc) {
 		busy = true;
 		doc.getElementById("notice").dataset.hold = "";
 		try {
+			if (target?.target === "part1") {
+				const targets = [];
+				if (state?.canDownloadPart1) targets.push({ target: "page", part: 1 });
+				if (state?.canDownloadInput) targets.push({ target: "input" });
+				const results = await runDownloads(io, prompt, targets);
+				doc.getElementById("notice").textContent = results.map(describeResult).find((text) => text) ?? "";
+				if (results.some((result) => result?.ok || result?.reason === "cached")) await refresh();
+				return;
+			}
 			const result = await runDownload(io, prompt, target);
 			doc.getElementById("notice").textContent = describeResult(result);
 			if (result.ok || result.reason === "cached") await refresh();
@@ -1617,7 +1415,7 @@ function boot(doc) {
 		scaffold(onUpdate, onStage) {
 			return postScaffold(
 				"/api/scaffold",
-				{ year: state.year, day: state.day, ...(retryPayload ?? {}) },
+				{ year: state.year, day: state.day },
 				onUpdate,
 				onStage,
 				scaffoldAbort?.signal,
@@ -1642,23 +1440,11 @@ function boot(doc) {
 			scratchSelected: bench.scratchSelected,
 			scratchDraft: bench.scratchDraft,
 			scratchName: bench.scratchName,
-			review,
-			feedback: feedbackNote,
 			scaffolding,
-			accepting,
 			keepNotice: true,
 			picturing,
 			offerPictureRedo: pictureOffer,
-			onDrawing: syncDrawing,
 		};
-	}
-
-	function sampleState() {
-		if (!state || !bench.scratchSelected) return state;
-		const scratches = (state.scratches ?? []).map((row) =>
-			row.name === bench.scratchSelected ? { name: row.name, body: bench.scratchDraft ?? row.body } : row,
-		);
-		return { ...state, scratches };
 	}
 
 	function scratchToRun() {
@@ -1726,77 +1512,6 @@ function boot(doc) {
 		notice.classList.add("quiet");
 		notice.textContent = "Scratch input removed.";
 		render(doc, state, session());
-	}
-
-	function releaseDrawing() {
-		const play = drawingPlay;
-		drawingPlay = null;
-		if (typeof play?.pause !== "function") return;
-		try {
-			play.pause();
-		} catch {
-			// A drawing can fail while it stops. The next example still mounts.
-		}
-	}
-
-	function syncDrawing(source) {
-		const preview = doc.getElementById("draw-preview");
-		const hold = doc.getElementById("draw-hold");
-		const slot = doc.getElementById("draw-preview-slot");
-		if (!preview || !hold) return;
-		const parent = slot ?? hold;
-		if (preview.parentElement !== parent) parent.append(preview);
-		hold.hidden = true;
-		if (source === "") {
-			drawingToken += 1;
-			drawingShown = "";
-			drawingInputsShown = "";
-			drawingLoading = false;
-			releaseDrawing();
-			preview.hidden = true;
-			preview.replaceChildren();
-			return;
-		}
-		preview.hidden = !slot;
-		const sample = drawingSample(sampleState(), review);
-		const inputsKey = drawingInputsKey(sample);
-		if (
-			source === drawingShown &&
-			inputsKey === drawingInputsShown &&
-			(preview.childElementCount > 0 || drawingLoading)
-		) {
-			return;
-		}
-		const token = ++drawingToken;
-		drawingShown = source;
-		drawingInputsShown = inputsKey;
-		drawingLoading = true;
-		releaseDrawing();
-		preview.replaceChildren();
-		const gridUrl = `${location.origin}/grid.js`;
-		void openDrawing(source, gridUrl)
-			.then((mod) => {
-				if (token !== drawingToken) return;
-				drawingLoading = false;
-				if (typeof mod.mount !== "function") throw new Error("Draw.js does not export mount.");
-				drawingPlay = mountDrawing(preview, mod.mount, sample) ?? null;
-			})
-			.catch((error) => {
-				if (token !== drawingToken) return;
-				drawingLoading = false;
-				drawingPlay = null;
-				const copy = drawingFailureCopy(error instanceof Error ? error.message : "");
-				const note = doc.createElement("p");
-				note.id = "draw-note";
-				note.className = "draw-note";
-				note.setAttribute?.("role", "alert");
-				note.textContent = copy.title;
-				const detail = doc.createElement("p");
-				detail.id = "draw-detail";
-				detail.className = "draw-detail";
-				detail.textContent = copy.detail;
-				preview.replaceChildren(note, detail);
-			});
 	}
 
 	function startWait(label) {
@@ -1893,64 +1608,36 @@ function boot(doc) {
 
 	function paintSession() {
 		const stub = doc.getElementById("stub");
-		const feedback = doc.getElementById("scaffold-feedback");
 		const stubFocused = doc.activeElement === stub;
-		const feedbackFocused = doc.activeElement === feedback;
 		const start = stub?.selectionStart;
 		const end = stub?.selectionEnd;
 		const scrollTop = stub?.scrollTop;
-		const feedbackStart = feedback?.selectionStart;
-		const feedbackEnd = feedback?.selectionEnd;
-		if (feedback && typeof feedback.value === "string") feedbackNote = feedback.value;
 		render(doc, state, session());
 		const again = doc.getElementById("stub");
-		if (again) {
-			if (typeof scrollTop === "number") {
-				again.scrollTop = scrollTop;
-				const highlight = doc.getElementById("stub-highlight");
-				if (highlight) highlight.scrollTop = scrollTop;
-			}
-			if (stubFocused) {
-				again.focus();
-				if (typeof start === "number" && typeof end === "number") {
-					again.selectionStart = start;
-					again.selectionEnd = end;
-				}
-			}
+		if (!again) return;
+		if (typeof scrollTop === "number") {
+			again.scrollTop = scrollTop;
+			const highlight = doc.getElementById("stub-highlight");
+			if (highlight) highlight.scrollTop = scrollTop;
 		}
-		const note = doc.getElementById("scaffold-feedback");
-		if (!note || !feedbackFocused) return;
-		note.focus();
-		if (typeof feedbackStart === "number" && typeof feedbackEnd === "number") {
-			note.selectionStart = feedbackStart;
-			note.selectionEnd = feedbackEnd;
+		if (!stubFocused) return;
+		again.focus();
+		if (typeof start === "number" && typeof end === "number") {
+			again.selectionStart = start;
+			again.selectionEnd = end;
 		}
 	}
 
-	function beginRetry() {
-		if (accepting || bench.running || !state) return;
-		const proposal = review?.proposal;
-		const files = (proposal?.files ?? [])
-			.filter((file) => typeof file?.source === "string" && file.source !== "")
-			.map((file) => ({ path: file.path, source: file.source }));
-		const fixtures = (proposal?.fixtures ?? [])
-			.filter((fixture) => typeof fixture?.name === "string")
-			.map((fixture) => ({
-				part: fixture.part,
-				name: fixture.name,
-				input: fixture.input,
-				expected: fixture.expected,
-				...(fixture.call ? { call: fixture.call } : {}),
-			}));
-		const payload = {};
-		const note = feedbackNote.trim();
-		if (note !== "") payload.feedback = note;
-		if (files.length > 0 || fixtures.length > 0) payload.previous = { files, fixtures };
-		void beginScaffold({ replace: true, payload });
+	function noteStageFailure(name, message) {
+		if (!THINKING_STAGES.includes(name) || typeof message !== "string" || message === "" || message === "Stopped.") return;
+		const current = typeof thinkingTraces?.[name] === "string" ? thinkingTraces[name] : "";
+		const gap = current === "" || current.endsWith("\n") ? "" : "\n";
+		thinkingTraces = noteThinking(thinkingTraces, { stage: name, thinking: `${gap}${message}` });
+		queueThinking();
 	}
 
 	async function beginPicture() {
-		if (picturing || scaffolding || accepting || bench.running || !state || state.locked || state.part1 === null) return;
+		if (picturing || scaffolding || bench.running || !state || state.locked || state.part1 === null) return;
 		const generation = ++pictureGen;
 		pictureAbort?.abort();
 		const controller = new AbortController();
@@ -1985,6 +1672,16 @@ function boot(doc) {
 					onUpdate(update) {
 						if (generation !== pictureGen) return;
 						showUpdate(update);
+					},
+					onStage(stage) {
+						if (generation !== pictureGen) return;
+						finishStage(stage?.stage);
+						if (stage?.ok && typeof stage.picture === "string" && stage.picture !== "") {
+							state = { ...state, picture: stage.picture };
+							paintSession();
+							return;
+						}
+						if (!stage?.ok) noteStageFailure(stage?.stage, stage?.message);
 					},
 					open() {
 						pauseWait();
@@ -2027,14 +1724,8 @@ function boot(doc) {
 		}
 	}
 
-	async function beginScaffold(options) {
-		const replace = options?.replace === true;
-		if ((!replace && busy) || bench.running || accepting || !state) return;
-		if (replace) retryPayload = options.payload ?? {};
-		else {
-			feedbackNote = "";
-			retryPayload = null;
-		}
+	async function beginScaffold() {
+		if (busy || bench.running || !state) return;
 		pictureGen += 1;
 		pictureAbort?.abort();
 		picturing = false;
@@ -2042,13 +1733,12 @@ function boot(doc) {
 		scaffoldAbort?.abort();
 		const controller = new AbortController();
 		scaffoldAbort = controller;
-		const heldReview = replace ? review : null;
 		busy = true;
 		scaffolding = true;
-		acceptedThisRun = false;
-		pendingStages = null;
-		review = null;
 		let stoppedPicture = false;
+		let solveFailure = "";
+		let stageFailed = false;
+		let keepNotice = false;
 		clearThinking();
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "scaffold";
@@ -2065,32 +1755,28 @@ function boot(doc) {
 				},
 				onStage(stage) {
 					if (generation !== scaffoldGen) return;
-					finishStage(stage?.stage);
-					if (stage?.stage === "picture") {
+					const name = stage?.stage;
+					finishStage(name);
+					if (!stage?.ok) {
+						const message = typeof stage?.message === "string" ? stage.message : "";
+						if (message === "Stopped.") {
+							if (name === "picture") stoppedPicture = true;
+							return;
+						}
+						noteStageFailure(name, message);
+						stageFailed = true;
+						if (name === "solve" && message !== "") solveFailure = message;
+						return;
+					}
+					if (name === "picture") {
 						pictureOffer = true;
-						if (stage.ok && typeof stage.proposal?.picture === "string" && stage.proposal.picture !== "") {
-							state = { ...state, picture: stage.proposal.picture };
-						} else if (!stage.ok && typeof stage.message === "string" && stage.message !== "") {
-							if (stage.message === "Stopped.") stoppedPicture = true;
-							waitLabel = stage.message;
-							paintWait(doc, notice, waitLabel, Math.max(0, Date.now() - waitStarted), "");
+						if (typeof stage.picture === "string" && stage.picture !== "") {
+							state = { ...state, picture: stage.picture };
 						}
 						paintSession();
 						return;
 					}
-					if (!stage?.ok) {
-						if (typeof stage?.message === "string" && stage.message !== "") {
-							waitLabel = stage.message;
-							paintWait(doc, notice, waitLabel, Math.max(0, Date.now() - waitStarted), "");
-						}
-						return;
-					}
-					if (accepting) {
-						pendingStages = mergeReview(pendingStages, stage);
-						return;
-					}
-					review = mergeReview(review, stage);
-					paintSession();
+					if (name === "solve" || name === "parser" || name === "tests") void refresh();
 				},
 				open() {
 					pauseWait();
@@ -2108,18 +1794,26 @@ function boot(doc) {
 			});
 			if (generation !== scaffoldGen) return;
 			if (!result.ok) {
-				if (!review) review = heldReview;
+				keepNotice = true;
 				stopWait(result.reason === "cancelled" ? describeResult(result) : (result.message ?? "The scaffold was not prepared."));
 				return;
 			}
-			if (!acceptedThisRun && !accepting) {
-				review = { proposal: { ...result.proposal, picture: null }, diff: result.diff };
-			}
-			clearThinking();
-			stopWait(stoppedPicture ? "Stopped." : "");
+			if (!stageFailed) clearThinking();
+			const endNote = solveFailure || (stoppedPicture ? "Stopped." : "");
+			if (endNote !== "") {
+				keepNotice = true;
+				stopWait(endNote);
+			} else stopWait("");
 		} catch (error) {
-			if (generation !== scaffoldGen || isAbortError(error)) return;
-			if (!review) review = heldReview;
+			if (generation !== scaffoldGen) return;
+			if (isAbortError(error)) {
+				if (solveFailure || stoppedPicture) {
+					keepNotice = true;
+					stopWait(solveFailure || "Stopped.");
+				}
+				return;
+			}
+			keepNotice = true;
 			stopWait(error instanceof Error ? error.message : "The scaffold was not prepared.");
 		} finally {
 			if (generation !== scaffoldGen) return;
@@ -2128,65 +1822,7 @@ function boot(doc) {
 			if (scaffoldAbort === controller) scaffoldAbort = null;
 			runningStages = [];
 			paintStageThinking(doc, thinkingTraces, thinkingActive, runningStages);
-			if (!review) notice.dataset.hold = "";
-			paintSession();
-		}
-	}
-
-	async function beginAccept() {
-		if (accepting || bench.running || !state || !review?.proposal) return;
-		accepting = true;
-		const proposal = snapshotProposal(review.proposal);
-		const during = scaffolding;
-		const notice = doc.getElementById("notice");
-		if (!during) {
-			notice.dataset.hold = "scaffold";
-			notice.classList.add("quiet");
-			notice.textContent = "Storing the scaffold.";
-		}
-		paintSession();
-		try {
-			const result = await postJson("/api/scaffold/accept", {
-				year: state.year,
-				day: state.day,
-				proposal,
-			});
-			if (!result.ok) {
-				if (pendingStages) {
-					review = mergeReview(review, pendingStages);
-					pendingStages = null;
-				}
-				if (review) {
-					review = {
-						...review,
-						diff: { ...review.diff, refusal: result.message ?? "This scaffold was not written." },
-					};
-				}
-				if (!scaffolding) {
-					notice.classList.remove("quiet");
-					notice.dataset.hold = "";
-					notice.textContent = "";
-				}
-				return;
-			}
-			const arrived = pendingStages;
-			pendingStages = null;
-			review = null;
-			if (scaffolding) acceptedThisRun = true;
-			if (!scaffolding) {
-				notice.classList.add("quiet");
-				notice.textContent = "Scaffold stored.";
-			}
-			await refresh();
-			review = pendingStages ? mergeReview(arrived, pendingStages) : arrived;
-			pendingStages = null;
-		} catch (error) {
-			if (!scaffolding) {
-				notice.classList.remove("quiet");
-				notice.textContent = error instanceof Error ? error.message : "This scaffold was not written.";
-			}
-		} finally {
-			accepting = false;
+			if (!keepNotice) notice.dataset.hold = "";
 			paintSession();
 		}
 	}
@@ -2238,9 +1874,9 @@ function boot(doc) {
 		const source = shared
 			? (typeof bench.solve === "string" ? bench.solve : state.scaffold.solve)
 			: (bench.stubs[part] ?? "");
-		const fixtures = state.scaffold.fixtures.filter((fixture) => fixture.part === part);
+		const fixtures = (state.scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 		const picked = caseSelection(bench.picked[part], fixtures, state.input != null);
-		const selected = fixtures.filter((fixture) => picked.fixtures[fixture.name]);
+		const selected = casesToRun(fixtures, bench.picked[part], state.input != null);
 		bench.running = true;
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "run";
@@ -2288,12 +1924,14 @@ function boot(doc) {
 	}
 
 	async function refresh() {
+		const generation = ++refreshGen;
 		const params = new URLSearchParams(location.search);
 		const query = new URLSearchParams();
 		if (params.get("year")) query.set("year", params.get("year"));
 		if (params.get("day")) query.set("day", params.get("day"));
 		const response = await fetch(`/api/day?${query}`);
 		const next = await response.json();
+		if (generation !== refreshGen) return;
 		if (!response.ok) {
 			doc.getElementById("notice").textContent = next.message ?? "That day is not available.";
 			return;
@@ -2301,9 +1939,6 @@ function boot(doc) {
 		const changed = !state || state.year !== next.year || state.day !== next.day;
 		state = next;
 		if (changed) {
-			review = null;
-			feedbackNote = "";
-			retryPayload = null;
 			pictureOffer = false;
 			pictureGen += 1;
 			pictureAbort?.abort();
@@ -2313,7 +1948,7 @@ function boot(doc) {
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));
-			bench.solve = null;
+			if (typeof bench.solve !== "string") bench.solve = null;
 			bench.open = {};
 			bench.results = {};
 			bench.picked = {};
@@ -2412,59 +2047,6 @@ async function postScaffold(url, body, onUpdate, onStage, signal) {
 
 function isAbortError(error) {
 	return error instanceof Error && error.name === "AbortError";
-}
-
-/** Fold a later stage into the review on screen. Files merge by path. Empty fixtures leave the ones already shown. */
-export function mergeReview(current, stage) {
-	const incoming = {
-		proposal: {
-			files: stage?.proposal?.files ?? [],
-			fixtures: stage?.proposal?.fixtures ?? [],
-			picture: stage?.proposal?.picture ?? null,
-		},
-		diff: {
-			files: stage?.diff?.files ?? [],
-			fixtures: stage?.diff?.fixtures ?? [],
-			refusal: stage?.diff?.refusal ?? null,
-		},
-	};
-	if (!current) return incoming;
-	return {
-		proposal: {
-			files: mergeByPath(current.proposal?.files, incoming.proposal.files),
-			fixtures: incoming.proposal.fixtures.length > 0 ? incoming.proposal.fixtures : (current.proposal?.fixtures ?? []),
-			picture: incoming.proposal.picture ?? current.proposal?.picture ?? null,
-		},
-		diff: {
-			files: mergeByPath(current.diff?.files, incoming.diff.files),
-			fixtures: incoming.diff.fixtures.length > 0 ? incoming.diff.fixtures : (current.diff?.fixtures ?? []),
-			refusal: incoming.diff.refusal ?? current.diff?.refusal ?? null,
-		},
-	};
-}
-
-function mergeByPath(current, incoming) {
-	const files = [...(current ?? [])];
-	for (const file of incoming ?? []) {
-		const index = files.findIndex((item) => item.path === file.path);
-		if (index >= 0) files[index] = file;
-		else files.push(file);
-	}
-	return files;
-}
-
-function snapshotProposal(proposal) {
-	return {
-		files: (proposal.files ?? []).map((file) => ({ path: file.path, source: file.source })),
-		fixtures: (proposal.fixtures ?? []).map((fixture) => ({
-			part: fixture.part,
-			name: fixture.name,
-			input: fixture.input,
-			expected: fixture.expected,
-			...(fixture.call ? { call: fixture.call } : {}),
-		})),
-		picture: proposal.picture ?? null,
-	};
 }
 
 async function postJson(url, body) {

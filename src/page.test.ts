@@ -6,23 +6,17 @@ import {
 	formatClock,
 	needsKey,
 	needsSession,
+	casesToRun,
 	emptyThinking,
 	noteThinking,
 	collapseThinkingStage,
 	paintStageThinking,
 	paintThinking,
 	paintWait,
-	drawingFailureCopy,
-	drawingModuleSource,
-	drawingInputsKey,
-	drawingSample,
-	drawingSource,
-	exampleSample,
-	mergeReview,
-	mountDrawing,
 	readScaffoldResponse,
 	render,
 	runDownload,
+	runDownloads,
 	runScaffold,
 	scaffoldCount,
 	scaffoldLabel,
@@ -31,6 +25,7 @@ import {
 	puzzleTitle,
 	syncPictureBox,
 	THINKING_LIMIT,
+	THINKING_STAGES,
 } from "../public/app.js";
 
 const unlocked = {
@@ -74,6 +69,77 @@ describe("workshop page", () => {
 				},
 			};
 		}
+	});
+
+	test("runDownloads starts both downloads before either resolves", async () => {
+		let inFlight = 0;
+		let maxInFlight = 0;
+		const seen: string[] = [];
+		const result = await runDownloads(
+			{
+				async download(target: { target: string }) {
+					inFlight += 1;
+					maxInFlight = Math.max(maxInFlight, inFlight);
+					seen.push(target.target);
+					await Promise.resolve();
+					inFlight -= 1;
+					return { ok: false, reason: "no-session" };
+				},
+				async saveSession() {
+					throw new Error("save should not be called");
+				},
+			},
+			prompt([], [null]),
+			[
+				{ target: "page", part: 1 },
+				{ target: "input" },
+			],
+		);
+		expect(maxInFlight).toBe(2);
+		expect(seen).toEqual(["page", "input"]);
+		expect(result).toEqual([
+			{ ok: false, reason: "cancelled" },
+			{ ok: false, reason: "cancelled" },
+		]);
+	});
+
+	test("a missing session prompts once and retries the missing downloads together", async () => {
+		const order: string[] = [];
+		let saved = false;
+		let inFlight = 0;
+		let maxRetry = 0;
+		const result = await runDownloads(
+			{
+				async download(target: { target: string }) {
+					const phase = saved ? "retry" : "first";
+					order.push(`${phase}:${target.target}`);
+					if (saved) {
+						inFlight += 1;
+						maxRetry = Math.max(maxRetry, inFlight);
+						await Promise.resolve();
+						inFlight -= 1;
+						return { ok: true, text: target.target };
+					}
+					return { ok: false, reason: "no-session" };
+				},
+				async saveSession(sessionId: string) {
+					order.push(`save:${sessionId}`);
+					saved = true;
+					return { ok: true };
+				},
+			},
+			prompt(order, ["abc"]),
+			[
+				{ target: "page", part: 1 },
+				{ target: "input" },
+			],
+		);
+		expect(order).toEqual(["first:page", "first:input", "open", "save:abc", "retry:page", "retry:input", "close"]);
+		expect(maxRetry).toBe(2);
+		expect(result).toEqual([
+			{ ok: true, text: "page" },
+			{ ok: true, text: "input" },
+		]);
 	});
 
 	test("cancel stores nothing and does not send the request", async () => {
@@ -279,10 +345,30 @@ describe("workshop page", () => {
 			canDownloadPart1: false,
 			canDownloadPart2: true,
 		});
-		expect(targets(page)).toEqual(["page:2", "input"]);
-		const stored = walk(page.getElementById("panel")).find((node) => node.textContent === "<article>not html</article>");
-		expect(stored?.textContent).toBe("<article>not html</article>");
+		expect(targets(page)).toEqual(["part1", "page:2"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download part 1")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download input")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "<article>not html</article>")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
+	});
+
+	test("one Download part 1 button covers a missing page, a missing input, or both", () => {
+		const page = fakeDocument();
+		render(page, unlocked);
+		expect(targets(page)).toEqual(["part1"]);
+		expect(walk(page.getElementById("panel")).filter((node) => node.dataset.target).map((node) => node.textContent)).toEqual([
+			"Download part 1",
+		]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download input")).toBe(false);
+
+		render(page, { ...unlocked, canDownloadPart1: false });
+		expect(targets(page)).toEqual(["part1"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download part 1")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download input")).toBe(false);
+
+		render(page, { ...unlocked, canDownloadPart1: false, canDownloadInput: false, canDownloadPart2: true });
+		expect(targets(page)).toEqual(["page:2"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Download part 1")).toBe(false);
 	});
 
 	test("renders one puzzle part without the site chrome", () => {
@@ -296,11 +382,10 @@ describe("workshop page", () => {
 			canDownloadPart1: false,
 			canDownloadPart2: true,
 		});
-		const view = walk(page.getElementById("panel")).find((node) => node.className === "part-html");
-		expect(view?.innerHTML).toBe(article);
-		expect(view?.innerHTML).not.toContain("site header");
-		expect(view?.innerHTML).not.toContain("<script");
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent?.includes("Count the"))).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent?.includes("site header"))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("<script"))).toBe(false);
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
 		expect(page.getElementById("title")?.textContent).toBe("December 3");
 	});
@@ -484,8 +569,8 @@ describe("workshop page", () => {
 				canDownloadPart1: false,
 				scaffold: {
 					parser: "module Parse where\nparse = Input\n",
-					solve: "module Solve where\nanswer _ = 0\n",
-					parts: [{ part: 1 as const, stub: "module Solve where\nanswer _ = 0\n" }],
+					solve: "module Solve where\npart1 _ = 0\n",
+					parts: [{ part: 1 as const, stub: "module Solve where\npart1 _ = 0\n" }],
 					fixtures: [],
 				},
 			},
@@ -493,15 +578,36 @@ describe("workshop page", () => {
 		);
 		expect(find(page, "no-scaffold")).toBeUndefined();
 		expect(find(page, "stub")?.tag).toBe("textarea");
-		expect(find(page, "stub")?.value).toContain("answer _ = 0");
+		expect(find(page, "stub")?.value).toContain("part1 _ = 0");
 		expect(find(page, "parser")?.innerHTML).toContain("Parse");
 		expect(page.getElementById("run")?.hidden).toBe(false);
-		expect(page.getElementById("run")?.disabled).toBe(true);
+		expect(page.getElementById("run")?.disabled).toBe(false);
 		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Solve.hs")).toBe(true);
+		expect(find(page, "run-output")?.tag).toBe("details");
+		expect(find(page, "run-output")?.open).toBeFalsy();
+
+		render(
+			page,
+			{
+				...unlocked,
+				part1: "stored page",
+				canDownloadPart1: false,
+				scaffold: {
+					parser: "",
+					solve: "module Solve where\npart1 _ = 0\n",
+					parts: [{ part: 1 as const, stub: "" }],
+					fixtures: [],
+				},
+			},
+			{ scaffolding: true },
+		);
+		expect(find(page, "parser")).toBeUndefined();
+		expect(page.getElementById("run")?.disabled).toBe(true);
 
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
-		expect(find(page, "no-scaffold")).toBeUndefined();
+		expect(find(page, "no-scaffold")?.textContent).toBe("This day has no scaffold yet, so there is nothing to edit.");
+		expect(find(page, "stub")).toBeUndefined();
 	});
 
 	test("a scaffolded day shows the read-only parser, the stub, and part 2 inert", () => {
@@ -515,11 +621,12 @@ describe("workshop page", () => {
 		expect(find(page, "parser")?.innerHTML).toContain('class="kw"');
 		const stub = find(page, "stub");
 		expect(stub?.tag).toBe("textarea");
-		expect(stub?.value).toContain("undefined");
+		expect(stub?.value).toContain("part1 _ = 0");
 		expect(stub?.readOnly).toBe(false);
 		expect(find(page, "tab-2")?.disabled).toBe(true);
 		expect(find(page, "tab-1")?.disabled).toBe(false);
-		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(find(page, "tab-cases")?.textContent).toBe("Test cases");
+		expect(fixtures(page)).toEqual([]);
 
 		const parser = find(page, "parser");
 		const strip = walk(page.getElementById("panel")).find((node) => node.className === "parser-strip");
@@ -530,8 +637,11 @@ describe("workshop page", () => {
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
 		expect(find(page, "parser")?.style.height).toBe("320px");
 		expect(walk(page.getElementById("panel")).find((node) => node.className === "parser-strip")?.open).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
 		expect(find(page, "copy-answer")).toBeUndefined();
+		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold }, { view: "cases" });
+		expect(fixtures(page)).toEqual(["small", "edge"]);
 	});
 
 	test("a scaffolded day keeps the selected puzzle, the input, and a quiet scaffold", () => {
@@ -546,37 +656,27 @@ describe("workshop page", () => {
 			canDownloadPart1: false,
 			scaffold: {
 				...scaffold,
-				solve: "module Solve where\nanswer _ = 0\npart2 _ = 1\n",
+				solve: "module Solve where\npart1 _ = 0\npart2 _ = 1\n",
 				parts: [
-					{ part: 1 as const, stub: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
-					{ part: 2 as const, stub: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
+					{ part: 1 as const, stub: "module Solve where\npart1 _ = 0\n" },
+					{ part: 2 as const, stub: "module Solve where\npart2 _ = 1\n" },
 				],
 			},
 		};
 		render(page, day);
-		const view = walk(page.getElementById("panel")).find((node) => node.className === "part-html");
-		expect(view?.innerHTML).toContain("Count the widgets.");
-		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "1\n2\n3\n")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "description")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "1\n2\n3\n")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(false);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(find(page, "picture-redo")?.className).toBe("rail-item");
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold again");
 		expect(find(page, "scaffold-day")?.className).toBe("rail-item");
 		render(page, day, { part: 2 });
-		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
-	});
-
-	test("a drawing that mentions root says what failed", () => {
-		expect(drawingFailureCopy("root is not defined")).toEqual({
-			title: "The visualization did not start.",
-			detail: "The drawing uses root before mount gives it a place to draw.",
-		});
-		expect(drawingFailureCopy("Draw.js does not export mount.")).toEqual({
-			title: "The visualization did not start.",
-			detail: "Draw.js does not export mount.",
-		});
+		expect(find(page, "tab-2")?.getAttribute("aria-selected")).toBe("true");
+		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "day-cases")).toBe(false);
 	});
 
 	test("a run locks the bench, a compile error takes the fixture pane, and a pass shows Copy", () => {
@@ -591,13 +691,25 @@ describe("workshop page", () => {
 
 		render(page, { ...unlocked, scaffold }, {
 			part: 1,
+			results: { 1: { reason: "compile", output: "parse error", stdout: "kept", stderr: "nope", fixtures: [], open: null, answer: null } },
+		});
+		expect(find(page, "compile-error")).toBeUndefined();
+		expect(find(page, "compile-notice")?.textContent).toBe("The compile failed.");
+		expect(find(page, "run-output")?.tag).toBe("details");
+		expect(find(page, "run-output")?.open).toBeFalsy();
+		expect(find(page, "run-stdout")?.textContent).toBe("");
+		expect(find(page, "run-stderr")?.textContent).toBe("parse error");
+		expect(find(page, "stub")?.readOnly).toBe(false);
+		render(page, { ...unlocked, scaffold }, {
+			view: "cases",
+			part: 1,
 			results: { 1: { reason: "compile", output: "parse error", fixtures: [], open: null, answer: null } },
 		});
-		expect(find(page, "compile-error")?.textContent).toBe("parse error");
-		expect(fixtures(page)).toEqual([]);
-		expect(find(page, "stub")?.readOnly).toBe(false);
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(find(page, "compile-error")).toBeUndefined();
 
 		render(page, { ...unlocked, scaffold }, {
+			view: "cases",
 			part: 1,
 			results: {
 				1: {
@@ -619,11 +731,14 @@ describe("workshop page", () => {
 		);
 
 		render(page, { ...unlocked, scaffold }, {
+			view: "cases",
 			part: 1,
 			results: {
 				1: {
 					reason: "pass",
 					output: "",
+					stdout: "# small\n1\n",
+					stderr: "",
 					open: "small",
 					answer: "42",
 					fixtures: [{ name: "small", ok: true, actual: "1", why: "" }],
@@ -641,7 +756,7 @@ describe("workshop page", () => {
 		render(
 			page,
 			{ ...unlocked, input: "1\n", guesses: [{ part: 1, answer: "10", verdict: "low" }], scaffold },
-			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "5" } } },
+			{ view: "cases", part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "5" } } },
 		);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "This answer is at or below a known low.")).toBe(true);
 		expect(verdictButtons(page).every((name) => walk(page.getElementById("panel")).find((node) => node.dataset.verdict === name)?.disabled)).toBe(true);
@@ -654,7 +769,7 @@ describe("workshop page", () => {
 				guesses: [{ part: 1, answer: "42", verdict: "correct" }],
 				scaffold,
 			},
-			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "42" } } },
+			{ view: "cases", part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "42" } } },
 		);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "42 is already accepted.")).toBe(true);
 		expect(verdictButtons(page).every((name) => walk(page.getElementById("panel")).find((node) => node.dataset.verdict === name)?.disabled)).toBe(true);
@@ -662,7 +777,7 @@ describe("workshop page", () => {
 		render(
 			page,
 			{ ...unlocked, input: "1\n", guesses: [], scaffold },
-			{ part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "nope" } } },
+			{ view: "cases", part: 1, results: { 1: { reason: "pass", output: "", fixtures: [], open: null, answer: "nope" } } },
 		);
 		expect(verdictButtons(page)).toEqual(["correct", "incorrect"]);
 	});
@@ -678,6 +793,7 @@ describe("workshop page", () => {
 				scaffold,
 			},
 			{
+				view: "cases",
 				part: 1,
 				scratchSelected: "tiny",
 				scratchDraft: "9\n",
@@ -688,17 +804,9 @@ describe("workshop page", () => {
 		expect(find(page, "scratch-body")?.value).toBe("9\n");
 		expect(find(page, "scratch-answer")?.textContent).toBe("8");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "tiny")).toBe(true);
-		const sample = drawingSample(
-			{ input: "1\n2\n3\n", scratches: [{ name: "tiny", body: "9\n" }], scaffold: { fixtures: [] } },
-			null,
-			() => 0,
-		);
-		expect(sample.official).toBe("1\n2\n3\n");
-		expect(sample.scratches).toEqual([{ name: "tiny", input: "9\n" }]);
-		expect(sample.examples).toContainEqual({ name: "tiny", input: "9\n" });
 	});
 
-	test("a scaffolded day puts the picture and parts on the left, the editor in the middle, and the cases on the right", () => {
+	test("a scaffolded day puts the picture and parts on the rail and the work in the other column", () => {
 		const page = fakeDocument();
 		const day = {
 			...unlocked,
@@ -713,12 +821,12 @@ describe("workshop page", () => {
 		const panel = page.getElementById("panel");
 		expect(page.getElementById("title")?.textContent).toBe("December 3");
 		const columns = walk(panel).find((node) => node.className === "day-columns");
-		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work", "day-cases"]);
+		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
+		expect(walk(panel).some((node) => node.className === "day-cases")).toBe(false);
 		const rail = columns?.children[0];
 		const work = columns?.children[1];
-		const cases = columns?.children[2];
 		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "part-tabs", "hoogle-search", "rail-actions"]);
-		expect(rail?.children[1]?.children.map((node) => node.textContent)).toEqual(["Part 1", "Part 2", "Visualization"]);
+		expect(rail?.children[1]?.children.map((node) => node.textContent)).toEqual(["Part 1", "Part 2", "Test cases"]);
 		const hoogle = rail?.children[2] as Node & { action: string; method: string; target: string; rel: string };
 		expect(hoogle?.action).toBe("https://hoogle.haskell.org/");
 		expect(hoogle?.method).toBe("get");
@@ -736,38 +844,66 @@ describe("workshop page", () => {
 		expect(work?.children.map((node) => node.className ?? node.id)).toEqual([
 			"puzzle-title",
 			"stub-card is-focus",
-			"puzzle-reading",
 			"parser-strip",
 		]);
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
-		expect(walk(work ?? null).find((node) => node.className === "stored")?.children[0]?.textContent).toBe("description");
-		expect(walk(work ?? null).find((node) => node.className === "stored")?.open).toBeFalsy();
+		expect(walk(work ?? null).some((node) => node.textContent === "description")).toBe(false);
+		expect(walk(work ?? null).some((node) => node.className === "part-html")).toBe(false);
 		expect(walk(work ?? null).find((node) => node.className === "parser-strip")?.open).toBeFalsy();
-		expect(walk(cases ?? null).some((node) => node.textContent === "test cases")).toBe(true);
+		expect(find(page, "run-output")?.tag).toBe("details");
+		expect(find(page, "run-output")?.open).toBeFalsy();
 		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(false);
-		expect(walk(panel).some((node) => node.className === "example-choice")).toBe(false);
-		expect(walk(panel).some((node) => node.className === "day-menu")).toBe(false);
-		expect(find(page, "tab-drawing")?.textContent).toBe("Visualization");
-		const boxes = walk(panel).filter((node) => node.dataset.case);
+		expect(find(page, "tab-drawing")).toBeUndefined();
+		expect(find(page, "tab-cases")?.textContent).toBe("Test cases");
+		expect(find(page, "tab-cases")?.getAttribute("aria-selected")).toBe("false");
+
+		render(page, day, { view: "cases" });
+		const cases = walk(page.getElementById("panel")).find((node) => node.className === "day-work");
+		expect(walk(cases ?? null).some((node) => node.textContent === "test cases")).toBe(true);
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "tab-cases")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-1")?.getAttribute("aria-selected")).toBe("false");
+		const boxes = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
 		expect(boxes.map((node) => [node.dataset.case, node.checked])).toEqual([
 			["small", true],
 			["edge", true],
 			["official", true],
 		]);
-		const input = walk(panel).find((node) => node.className === "case-input");
-		expect(input?.open).toBeFalsy();
-		expect(walk(panel).find((node) => node.dataset.selectAll === "cases")?.checked).toBe(true);
-		render(page, {
-			...day,
-			scaffold: {
-				...scaffold,
-				fixtures: [...scaffold.fixtures, { part: 1 as const, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }],
+		const folded = walk(page.getElementById("panel")).find((node) => node.className === "case-input");
+		expect(folded?.open).toBeFalsy();
+		expect(walk(page.getElementById("panel")).find((node) => node.dataset.selectAll === "cases")?.checked).toBe(true);
+
+		render(
+			page,
+			{
+				...day,
+				scaffold: {
+					...scaffold,
+					fixtures: [...scaffold.fixtures, { part: 1 as const, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" }],
+				},
 			},
-		});
+			{ view: "cases" },
+		);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "from 11")).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Call")).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "rotate 11 (R 8)")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Shown only. Not run.")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.dataset.case === "from 11")).toBe(false);
+		const selectCall = walk(page.getElementById("panel")).find((node) => node.dataset.selectAll === "cases");
+		expect(selectCall?.checked).toBe(true);
+		expect(selectCall?.indeterminate).toBe(false);
+		expect(
+			casesToRun(
+				[
+					{ part: 1, name: "small", input: "1", expected: "1" },
+					{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
+				],
+				undefined,
+				false,
+			).map((fixture) => fixture.name),
+		).toEqual(["small"]);
 
-		render(page, day, { picked: { 1: { fixtures: { edge: false }, official: false } } });
+		render(page, day, { view: "cases", picked: { 1: { fixtures: { edge: false }, official: false } } });
 		const again = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
 		expect(again.map((node) => [node.dataset.case, node.checked])).toEqual([
 			["small", true],
@@ -777,276 +913,22 @@ describe("workshop page", () => {
 		const selectAll = walk(page.getElementById("panel")).find((node) => node.dataset.selectAll === "cases");
 		expect(selectAll?.checked).toBe(false);
 		expect(selectAll?.indeterminate).toBe(true);
-
-		render(page, { ...day, scaffold: { ...scaffold, drawing: "export function mount() { return 1; }\n" } }, { view: "drawing" });
-		expect(find(page, "viz-pane")).toBeDefined();
-		expect(find(page, "draw-preview-slot")).toBeDefined();
-		expect(find(page, "stub")).toBeUndefined();
-		expect(page.getElementById("title")?.textContent).toBe("December 3");
-		const drawn = walk(page.getElementById("panel")).find((node) => node.className === "day-columns");
-		expect(drawn?.children[1]?.children.map((node) => node.className)).toEqual([
-			"puzzle-title",
-			"viz-pane",
-			"puzzle-reading",
-			"parser-strip",
-		]);
-		expect(walk(drawn?.children[2] ?? null).some((node) => node.textContent === "test cases")).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "This day has no visualization yet.")).toBe(false);
 	});
 
-	test("a stubbed scaffold diff is on the page, including a refused write", () => {
+	test("scaffolding disables the request and does not review a diff", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false });
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold this day");
+		expect(find(page, "no-scaffold")?.textContent).toContain("nothing to edit");
 		render(page, { ...unlocked, part1: "stored page", canDownloadPart1: false }, { scaffolding: true });
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "stored page")).toBe(false);
 		expect(find(page, "scaffold-day")?.className).toBe("action is-working");
 		expect(find(page, "scaffold-day")?.disabled).toBe(true);
-
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
-			{
-				review: {
-					proposal: { picture: "abc" },
-					diff: {
-						refusal: "Parse.hs has been edited, so this scaffold was not written.",
-						fixtures: [
-						{ part: 1, name: "example", input: "1\n", expected: "0" },
-						{ part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
-					],
-						files: [
-							{
-								path: "Parse.hs",
-								action: "blocked",
-								note: null,
-								lines: [
-									{ kind: "del", text: "human" },
-									{ kind: "add", text: "module Parse where" },
-								],
-							},
-						],
-					},
-				},
-			},
-		);
-		expect(find(page, "scaffold-refused")?.textContent).toBe(
-			"Parse.hs has been edited, so this scaffold was not written.",
-		);
-		expect(find(page, "diff-Parse.hs")?.className).toBe("diff");
-		const lines = walk(find(page, "diff-Parse.hs") ?? null).map((node) => node.textContent);
-		expect(lines).toContain("+ module Parse where");
-		expect(lines).toContain("- human");
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 · example · expected 0")).toBe(
-			true,
-		);
-		expect(
-			walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 · from 11 · rotate 11 (R 8) · expected 19"),
-		).toBe(true);
-		expect(find(page, "scaffold-picture")?.alt).toBe("Scenario picture");
-		expect(find(page, "scaffold-accept")?.textContent).toBe("Accept");
-		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
-		expect(find(page, "draw-preview-slot")).toBeUndefined();
-		expect(find(page, "scaffold-retry-help")?.textContent).toBe(
-			"Files and fixtures stay unstored until you accept. You can say what should change, then try again.",
-		);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "What should change?")).toBe(true);
-		expect(find(page, "scaffold-feedback")?.tag).toBe("textarea");
-		expect(find(page, "scaffold-feedback")?.disabled).toBe(false);
-		expect(find(page, "scaffold-retry")?.textContent).toBe("Try again");
-		expect(find(page, "scaffold-retry")?.disabled).toBe(false);
-
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
-			{
-				scaffolding: true,
-				review: {
-					proposal: { files: [{ path: "Parse.hs", source: "module Parse where\n" }], fixtures: [], picture: null },
-					diff: { refusal: null, fixtures: [], files: [{ path: "Parse.hs", action: "add", note: null, lines: [] }] },
-				},
-			},
-		);
-		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffolding");
-		expect(find(page, "scaffold-day")?.disabled).toBe(true);
-		expect(find(page, "scaffold-accept")?.disabled).toBe(false);
-		expect(find(page, "scaffold-retry")?.disabled).toBe(false);
-		expect(find(page, "diff-Parse.hs")).toBeDefined();
-
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
-			{
-				accepting: true,
-				feedback: "Name the parser.",
-				review: {
-					proposal: { files: [], fixtures: [], picture: null },
-					diff: { refusal: null, fixtures: [], files: [] },
-				},
-			},
-		);
-		expect(find(page, "scaffold-accept")?.disabled).toBe(true);
-		expect(find(page, "scaffold-retry")?.disabled).toBe(true);
-		expect(find(page, "scaffold-feedback")?.disabled).toBe(true);
-		expect(find(page, "scaffold-feedback")?.value).toBe("Name the parser.");
-	});
-
-	test("a visualization review uses made-up frames", () => {
-		const steady = exampleSample(() => 0);
-		expect(exampleSample(() => 0)).toEqual(steady);
-		expect(steady.frames).toHaveLength(6);
-		expect(steady.values).toEqual([0, 0, 0, 0]);
-		for (const frame of steady.frames) {
-			expect(frame.cells).toHaveLength(4);
-			for (const row of frame.cells) expect(row).toEqual([".", ".", ".", ".", "."]);
-			expect(frame.marker).toEqual({ row: 0, col: 0 });
-		}
-		const edge = exampleSample(() => 1);
-		expect(edge.frames[0]?.cells[0]?.[0]).toBe(".");
-		expect(edge.frames[0]?.marker).toEqual({ row: 0, col: 0 });
-		expect(edge.values).toEqual([0, 0, 0, 0]);
-		const glyphs = [".", "#", "o", "+"];
-		for (const frame of exampleSample(() => 0.25).frames) {
-			expect(frame.marker.row).toBeGreaterThanOrEqual(0);
-			expect(frame.marker.row).toBeLessThan(4);
-			expect(frame.marker.col).toBeGreaterThanOrEqual(0);
-			expect(frame.marker.col).toBeLessThan(5);
-			for (const row of frame.cells) {
-				expect(row).toHaveLength(5);
-				for (const cell of row) expect(glyphs).toContain(cell);
-			}
-		}
-		expect(exampleSample(() => 0.25).values.every((value: number) => Number.isInteger(value) && value >= 0 && value < 10)).toBe(
-			true,
-		);
-
-		const doc = elementDocument();
-		const root = doc.createElement("div");
-		const sample = { frames: steady.frames, values: steady.values };
-		const seen: { stage: unknown; sample: unknown } = { stage: null, sample: null };
-		mountDrawing(
-			root,
-			(stage: unknown, options: { sample: unknown }) => {
-				seen.stage = stage;
-				seen.sample = options.sample;
-			},
-			sample,
-			doc,
-		);
-		const note = root.children[0] as { id?: string; className: string; textContent: string };
-		const stage = root.children[1] as { id?: string };
-		expect(note.textContent).toBe("Plays the input you pick. Not the Haskell solution.");
-		expect(note.id).toBe("draw-note");
-		expect(note.className).toBe("draw-note");
-		expect(stage.id).toBe("draw-stage");
-		expect(seen.stage).toBe(root.children[1]);
-		expect(seen.sample).toBe(sample);
-		expect(() => mountDrawing({ replaceChildren() {} }, () => {}, sample)).toThrow(/document/);
-
-		const gridUrl = "http://127.0.0.1:4173/grid.js";
-		expect(drawingModuleSource('import { mountGrid } from "/grid.js";\n', gridUrl)).toBe(
-			`import { mountGrid } from ${JSON.stringify(gridUrl)};\n`,
-		);
-		expect(drawingModuleSource("import { mountGrid } from '/grid.js';\n", gridUrl)).toBe(
-			`import { mountGrid } from ${JSON.stringify(gridUrl)};\n`,
-		);
-
-		const proposal = "export function mount(root, { sample }) { return sample.frames; }\n";
-		const stored = "export function mount() { return 1; }\n";
-		const page = fakeDocument();
-		let shown = "";
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false, scaffold: { ...scaffold, drawing: stored } },
-			{
-				onDrawing(source: string) {
-					shown = source;
-				},
-				review: {
-					proposal: { files: [{ path: "Draw.js", source: proposal }], fixtures: [], picture: null },
-					diff: {
-						refusal: null,
-						fixtures: [],
-						files: [{ path: "Draw.js", action: "add", note: null, lines: [{ kind: "add", text: "export function mount" }] }],
-					},
-				},
-			},
-		);
-		expect(shown).toBe(proposal);
-		expect(shown).not.toBe(stored);
-		const host = walk(page.getElementById("panel")).find(
-			(node) =>
-				node.children.some((child) => child.id === "diff-Draw.js") &&
-				node.children.some((child) => child.id === "draw-preview-slot"),
-		);
-		expect(host).toBeDefined();
-
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false },
-			{
-				onDrawing(source: string) {
-					shown = source;
-				},
-				review: {
-					proposal: { files: [{ path: "Draw.js", source: proposal }], fixtures: [], picture: null },
-					diff: { refusal: null, fixtures: [], files: [] },
-				},
-			},
-		);
-		expect(find(page, "draw-preview-slot")).toBeDefined();
-		expect(find(page, "diff-Draw.js")).toBeUndefined();
-
-		render(
-			page,
-			{ ...unlocked, part1: "stored page", canDownloadPart1: false, scaffold: { ...scaffold, drawing: stored } },
-			{
-				onDrawing(source: string) {
-					shown = source;
-				},
-			},
-		);
-		expect(shown).toBe(stored);
-		expect(find(page, "draw-preview-slot")).toBeUndefined();
-		expect(drawingSource({ proposal: { files: [{ path: "Draw.js", source: " \n" }] } }, stored)).toBe(stored);
-	});
-
-	test("a drawing sample plays extracted examples and the official input", () => {
-		const stored = {
-			input: "aa\nbb\n",
-			scaffold: {
-				fixtures: [
-					{ part: 1, name: "one move", input: "aa\n", expected: "0" },
-					{ part: 1, name: "a step", input: "", expected: "0", call: "stepName 1" },
-					{ part: 1, name: "one move", input: "aa\n", expected: "1" },
-					{ part: 2, name: "two moves", input: "aa\nbb\n", expected: "0" },
-				],
-			},
-		};
-		const proposed = {
-			proposal: {
-				fixtures: [{ part: 1, name: "from the review", input: "cc\n", expected: "9" }],
-			},
-		};
-		const fromStore = drawingSample(stored, null, () => 0);
-		expect(fromStore.examples).toEqual([
-			{ name: "Part 1 · one move", input: "aa\n" },
-			{ name: "Part 2 · two moves", input: "aa\nbb\n" },
-		]);
-		expect(fromStore.official).toBe("aa\nbb\n");
-		expect(fromStore.examples.every((item) => Object.keys(item).sort().join() === "input,name")).toBe(true);
-		expect(fromStore.frames).toHaveLength(6);
-
-		const fromReview = drawingSample(stored, proposed, () => 0);
-		expect(fromReview.examples).toEqual([{ name: "Part 1 · from the review", input: "cc\n" }]);
-		expect(drawingSample({ input: "" }, null, () => 0).official).toBeNull();
-		expect(drawingSample({}, { proposal: { fixtures: [] } }, () => 0).examples).toEqual([]);
-
-		const again = drawingSample(stored, null, () => 0.25);
-		expect(drawingInputsKey(fromStore)).toBe(drawingInputsKey(again));
-		expect(drawingInputsKey(fromStore)).not.toBe(drawingInputsKey(fromReview));
-		expect(drawingInputsKey({ ...fromStore, official: null })).not.toBe(drawingInputsKey(fromStore));
+		expect(find(page, "scaffold-accept")).toBeUndefined();
+		expect(find(page, "scaffold-retry")).toBeUndefined();
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "What should change?")).toBe(false);
+		expect(find(page, "no-scaffold")).toBeDefined();
 	});
 
 	test("a scaffold stream shows thinking before the result", async () => {
@@ -1078,9 +960,11 @@ describe("workshop page", () => {
 		expect(scaffoldLabel({ phase: "writing", written: 1200 })).toBe("Writing the scaffold");
 		expect(scaffoldCount({ phase: "writing", written: 1200 })).toBe("1,200 characters");
 		expect(scaffoldCount({ phase: "thinking" })).toBe("");
-		expect(scaffoldLabel({ phase: "thinking", stage: "stubs" })).toBe("Thinking about the stubs");
-		expect(scaffoldLabel({ phase: "writing", stage: "tests" })).toBe("Writing the tests");
-		expect(scaffoldLabel({ phase: "thinking", stage: "drawing" })).toBe("Thinking about the visualization");
+		expect(THINKING_STAGES).toEqual(["solve", "parser", "tests", "picture"]);
+		expect(emptyThinking()).toEqual({ solve: "", parser: "", tests: "", picture: "" });
+		expect(scaffoldLabel({ phase: "thinking", stage: "solve" })).toBe("Thinking about Solve.hs");
+		expect(scaffoldLabel({ phase: "writing", stage: "parser" })).toBe("Writing the parser");
+		expect(scaffoldLabel({ phase: "thinking", stage: "tests" })).toBe("Thinking about the tests");
 		expect(scaffoldLabel({ phase: "writing", stage: "picture" })).toBe("Writing the picture");
 		expect(scaffoldLabel({ phase: "connected" })).toBe("Waiting for the model");
 	});
@@ -1117,50 +1001,20 @@ describe("workshop page", () => {
 		]);
 	});
 
-	test("a later stage keeps the stub files already on the review", () => {
-		const merged = mergeReview(
-			{
-				proposal: {
-					files: [
-						{ path: "Parse.hs", source: "parse" },
-						{ path: "Solve.hs", source: "solve" },
-					],
-					fixtures: [],
-					picture: null,
-				},
-				diff: {
-					files: [
-						{ path: "Parse.hs", action: "add" },
-						{ path: "Solve.hs", action: "add" },
-					],
-					fixtures: [],
-					refusal: null,
-				},
-			},
-			{
-				proposal: { files: [], fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }], picture: null },
-				diff: { files: [], fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }], refusal: null },
-			},
-		);
-		expect(merged.proposal.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
-		expect(merged.diff.files.map((file: { path: string }) => file.path)).toEqual(["Parse.hs", "Solve.hs"]);
-		expect(merged.proposal.fixtures).toEqual([{ part: 1, name: "example", input: "1\n", expected: "0" }]);
-	});
-
 	test("each scaffold stage keeps its own thinking", () => {
 		let traces = emptyThinking();
-		traces = noteThinking(traces, { stage: "stubs", thinking: "Parse the rows." });
+		traces = noteThinking(traces, { stage: "solve", thinking: "Parse the rows." });
+		traces = noteThinking(traces, { stage: "parser", thinking: "Split on commas." });
 		traces = noteThinking(traces, { stage: "tests", thinking: "The example expects 0." });
-		traces = noteThinking(traces, { stage: "drawing", thinking: "A grid of cells." });
 		traces = noteThinking(traces, { stage: "picture", thinking: "A quiet courtyard." });
-		expect(traces.stubs).toBe("Parse the rows.");
+		expect(traces.solve).toBe("Parse the rows.");
+		expect(traces.parser).toBe("Split on commas.");
 		expect(traces.tests).toBe("The example expects 0.");
-		expect(traces.drawing).toBe("A grid of cells.");
 		expect(traces.picture).toBe("A quiet courtyard.");
-		const trimmed = noteThinking(traces, { stage: "stubs", thinking: "s".repeat(THINKING_LIMIT) });
+		const trimmed = noteThinking(traces, { stage: "solve", thinking: "s".repeat(THINKING_LIMIT) });
 		expect(trimmed.tests).toBe("The example expects 0.");
-		expect(trimmed.stubs.endsWith("s")).toBe(true);
-		expect(trimmed.stubs.length).toBe(THINKING_LIMIT);
+		expect(trimmed.solve.endsWith("s")).toBe(true);
+		expect(trimmed.solve.length).toBe(THINKING_LIMIT);
 
 		const boxes = new Map<string, { hidden: boolean; textContent: string; scrollTop: number; scrollHeight: number }>();
 		const sections = new Map<
@@ -1209,38 +1063,38 @@ describe("workshop page", () => {
 				return null;
 			},
 		};
-		paintStageThinking(doc, traces, "stubs");
-		expect(sections.get("stubs")?.open).toBe(true);
+		paintStageThinking(doc, traces, "solve", ["solve"]);
+		expect(sections.get("solve")?.open).toBe(true);
 		expect(sections.get("tests")?.open).toBe(false);
 
-		sections.get("stubs")!.open = false;
-		paintStageThinking(doc, traces, "stubs");
-		expect(sections.get("stubs")?.open).toBe(false);
+		sections.get("solve")!.open = false;
+		paintStageThinking(doc, traces, "solve", ["solve"]);
+		expect(sections.get("solve")?.open).toBe(false);
 
-		paintStageThinking(doc, traces, "tests");
-		expect(boxes.get("stubs")?.textContent).toContain("Parse the rows.");
-		expect(boxes.get("stubs")?.hidden).toBe(false);
-		expect(sections.get("stubs")?.hidden).toBe(false);
-		expect(sections.get("stubs")?.classList.contains("is-active")).toBe(false);
-		expect(sections.get("stubs")?.open).toBe(false);
+		paintStageThinking(doc, traces, "tests", ["tests"]);
+		expect(boxes.get("solve")?.textContent).toContain("Parse the rows.");
+		expect(boxes.get("solve")?.hidden).toBe(false);
+		expect(sections.get("solve")?.hidden).toBe(false);
+		expect(sections.get("solve")?.classList.contains("is-active")).toBe(false);
+		expect(sections.get("solve")?.open).toBe(false);
 		expect(boxes.get("tests")?.textContent).toBe("The example expects 0.");
 		expect(sections.get("tests")?.classList.contains("is-active")).toBe(true);
 		expect(sections.get("tests")?.open).toBe(true);
-		expect(boxes.get("drawing")?.textContent).toBe("A grid of cells.");
+		expect(boxes.get("parser")?.textContent).toBe("Split on commas.");
 		expect(boxes.get("picture")?.textContent).toBe("A quiet courtyard.");
 
-		collapseThinkingStage(doc, "stubs");
-		collapseThinkingStage(doc, "drawing");
-		expect(sections.get("stubs")?.open).toBe(false);
-		paintStageThinking(doc, traces, "tests");
-		expect(sections.get("stubs")?.open).toBe(false);
+		collapseThinkingStage(doc, "solve");
+		collapseThinkingStage(doc, "picture");
+		expect(sections.get("solve")?.open).toBe(false);
+		paintStageThinking(doc, traces, "tests", ["tests"]);
+		expect(sections.get("solve")?.open).toBe(false);
 		expect(sections.get("tests")?.open).toBe(true);
 
 		paintStageThinking(doc, emptyThinking(), "");
-		expect(sections.get("stubs")?.open).toBe(false);
+		expect(sections.get("solve")?.open).toBe(false);
 		expect(sections.get("tests")?.open).toBe(false);
-		paintStageThinking(doc, traces, "stubs");
-		expect(sections.get("stubs")?.open).toBe(true);
+		paintStageThinking(doc, traces, "solve", ["solve"]);
+		expect(sections.get("solve")?.open).toBe(true);
 	});
 
 	test("a running stage shows its stop control before any thinking", () => {
@@ -1300,8 +1154,8 @@ describe("workshop page", () => {
 		expect(sections.get("tests")?.stop.hidden).toBe(false);
 		expect(sections.get("tests")?.open).toBe(true);
 		expect(sections.get("tests")?.classList.contains("is-active")).toBe(true);
-		expect(sections.get("stubs")?.hidden).toBe(true);
-		expect(sections.get("stubs")?.stop.hidden).toBe(true);
+		expect(sections.get("solve")?.hidden).toBe(true);
+		expect(sections.get("solve")?.stop.hidden).toBe(true);
 
 		const traces = emptyThinking();
 		traces.tests = "Counting.";
@@ -1457,7 +1311,8 @@ function answers(values: Array<string | null>) {
 
 const scaffold = {
 	parser: "module Parse where\ntype Input = Int\n",
-	parts: [{ part: 1 as const, stub: "answer :: Input -> Int\nanswer input = undefined\n" }],
+	solve: "module Solve where\npart1 _ = 0\n",
+	parts: [{ part: 1 as const, stub: "module Solve where\npart1 _ = 0\n" }],
 	fixtures: [
 		{ part: 1 as const, name: "small", input: "1", expected: "1" },
 		{ part: 1 as const, name: "edge", input: "9", expected: "27" },

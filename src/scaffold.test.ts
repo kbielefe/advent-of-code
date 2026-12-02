@@ -11,38 +11,36 @@ import { databaseFileName, openStore, type Store } from "./store";
 const prompt = readFileSync(new URL("./scaffold-prompt.md", import.meta.url), "utf8");
 
 describe("scaffold prompt", () => {
-	test("forbids a solution, an invented answer, and puzzle prose in committed files", () => {
+	test("forbids a solution, an invented answer, and puzzle prose in source files", () => {
 		expect(prompt).toContain("Do not implement the algorithm");
 		expect(prompt).toContain("Do not invent the official answer");
-		expect(prompt).toContain("Do not quote puzzle prose into committed files");
-	});
-
-	test("tells the model to draw the puzzle's object, and to use the shared grid only for a field of cells", () => {
-		expect(prompt).toContain('import { mountGrid } from "/grid.js"');
-		expect(prompt).toContain("only when that object is a rectangular field of cells");
-		expect(prompt).toContain("A list of moves written on lines is not a field of cells");
-		expect(prompt).toContain("Draw that object yourself, as SVG");
-		expect(prompt).toContain("Do not draw the input lines as rows of a grid");
-		expect(prompt).toContain("sample.examples");
-		expect(prompt).toContain("sample.official");
-		expect(prompt).toContain("Ignore them");
-		expect(prompt).toContain("Do not copy an example, the official input, or an expected number");
-		expect(prompt).toContain("Official input");
-		expect(prompt).toContain("prefers-reduced-motion");
-		expect(prompt).not.toContain("When the day is a grid");
-		expect(prompt).not.toContain("dummy data the workshop supplies");
+		expect(prompt).toContain("Do not quote puzzle prose into source files");
+		expect(prompt).not.toContain("mountGrid");
+		expect(prompt).not.toContain("function mount");
+		expect(prompt).toContain("Do not write `Draw.js`");
+		expect(prompt).toContain("Do not write `answer`");
 	});
 
 	test("each stage asks only for its piece", () => {
-		const stubs = stagePrompt("stubs");
-		expect(stubs).toContain("Stage: stubs");
-		expect(stubs).toContain("Write `Parse.hs` and `Solve.hs` only.");
-		expect(stubs).toContain("Do not implement the algorithm");
-		expect(stubs).toContain("Do not invent the official answer");
-		expect(stubs).toContain("Do not quote puzzle prose into committed files");
-		expect(stubs).not.toContain("Stage: tests");
-		expect(stubs).not.toContain("Stage: drawing");
-		expect(stubs).not.toContain("Stage: picture");
+		const solve = stagePrompt("solve");
+		expect(solve).toContain("Stage: solve");
+		expect(solve).toContain("Write `Solve.hs` only.");
+		expect(solve).toContain("part1 _ = 0");
+		expect(solve).toContain("Do not implement the algorithm");
+		expect(solve).toContain("Do not invent the official answer");
+		expect(solve).toContain("Do not quote puzzle prose into source files");
+		expect(solve).toContain("no intermediate stubs");
+		expect(solve).not.toContain("Stage: parser");
+		expect(solve).not.toContain("Stage: tests");
+		expect(solve).not.toContain("Stage: picture");
+
+		const parser = stagePrompt("parser");
+		expect(parser).toContain("Stage: parser");
+		expect(parser).toContain("Write `Parse.hs` only.");
+		expect(parser).toContain("parse :: String -> Input");
+		expect(parser).toContain("Do not write `Solve.hs`");
+		expect(parser).not.toContain("Stage: solve");
+		expect(parser).not.toContain("Stage: tests");
 
 		const tests = stagePrompt("tests");
 		expect(tests).toContain("Stage: tests");
@@ -50,23 +48,11 @@ describe("scaffold prompt", () => {
 		expect(tests).toContain("same `fixtures` array");
 		expect(tests).toContain("Add a boundary the stated rule determines");
 		expect(tests).toContain('"call"');
-		expect(stubs).toContain("one stub for each intermediate step");
-		expect(stubs).toContain("returns that count");
-		expect(stubs).toContain("keeps every binding already there");
-		expect(tests).not.toContain("Stage: stubs");
-
-		const drawing = stagePrompt("drawing");
-		expect(drawing).toContain("Stage: drawing");
-		expect(drawing).toContain('import { mountGrid } from "/grid.js"');
-		expect(drawing).toContain("function mount(root, { sample })");
-		expect(drawing).toContain("sample.examples");
-		expect(drawing).toContain("sample.official");
-		expect(drawing).toContain("Do not embed an input in the file.");
-		expect(drawing).toContain("Do not call the solver.");
-		expect(drawing).toContain("applying the stated rules so the picture can move");
-		expect(drawing).toContain("Write `Draw.js` only.");
-		expect(drawing).not.toContain("Stage: picture");
-		expect(drawing).not.toContain("made-up frames and integers");
+		expect(tests).toContain("A call is not required to exist in `Solve.hs`.");
+		expect(tests).toContain("do not put that function in `Solve.hs`");
+		expect(tests).not.toContain("Stage: solve");
+		expect(tests).not.toContain("Stage: parser");
+		expect(tests).not.toContain("Stage: picture");
 
 		const picture = stagePrompt("picture");
 		expect(picture).toContain("Stage: picture");
@@ -76,14 +62,16 @@ describe("scaffold prompt", () => {
 		expect(picture).toContain("is not blank.");
 		expect(picture).toContain("The picture prompt may quote a short label, a number, or a few lines written on an object.");
 		expect(picture).toContain("Do not paste a paragraph of the story as a caption.");
-		expect(picture).toContain("Do not quote puzzle prose into committed files");
+		expect(picture).toContain("Do not quote puzzle prose into source files");
 		expect(picture).toContain("Do not return image bytes.");
 		expect(picture).toContain('Reply with `{ "prompt": "..." }`.');
 		expect(picture).toContain("The frame is square.");
 		expect(picture).toContain("Open with the subject");
 		expect(picture).toContain("quote that short text or those numbers in the prompt");
-		expect(picture).not.toContain("Stage: drawing");
+		expect(picture).not.toContain("Stage: solve");
 		expect(picture).not.toContain("base64");
+		expect(picture).not.toContain("mountGrid");
+		expect(() => stagePrompt("drawing" as "solve")).toThrow(/no drawing stage/);
 	});
 });
 

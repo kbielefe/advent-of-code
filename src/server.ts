@@ -3,22 +3,16 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileBench, prepareBench, type BenchCall } from "./bench";
+import { compileBench, prepareBench } from "./bench";
 import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadResult, type HttpGet } from "./download";
 import { adjacent, defaultDay, isEventDay } from "./events";
 import {
-  acceptScaffold,
-  diffScaffold,
-  proposalFromClient,
   puzzleText,
   saveSolve,
   scaffoldPicture,
-  scaffoldRequestText,
-  scaffoldRetry,
   scaffoldStages,
   solveParts,
-  storedStubText,
-  type ScaffoldProposal,
+  writeScaffoldStage,
   type ScaffoldStage,
 } from "./scaffold-accept";
 import { xaiImagine, xaiModel, type ImagineImage, type ModelComplete } from "./scaffold-model";
@@ -30,7 +24,6 @@ import { withSpan } from "./telemetry";
 
 const MAX_BODY = 4096;
 const MAX_SOURCE = 1_000_000;
-const MAX_SCAFFOLD = 4_000_000;
 
 const STATIC: Record<string, string> = {
   "/": "index.html",
@@ -47,10 +40,6 @@ const STATIC: Record<string, string> = {
   "/wasm-run.js": "wasm-run.js",
   "/snow.js": "snow.js",
   "/favicon.svg": "favicon.svg",
-  "/grid": "grid.html",
-  "/grid.html": "grid.html",
-  "/grid.js": "grid.js",
-  "/grid-demo.js": "grid-demo.js",
   "/scenario-placeholder.jpg": "scenario-placeholder.jpg",
 };
 
@@ -93,15 +82,12 @@ export type ScaffoldView = {
   fixtures: { part: Part; name: string; input: string; expected: string; call?: string }[];
   /** The whole Solve.hs module when the day is stored as scaffold files. Null for the older per-part stubs. */
   solve: string | null;
-  /** Stored Draw.js, or null when this day has no visualization yet. */
-  drawing: string | null;
 };
 
 export type BenchCompile = (input: {
   parser: string;
   stub: string;
-  binding?: "answer" | "part2";
-  calls?: BenchCall[];
+  binding?: "part1" | "part2";
 }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
 
 export type AppOptions = {
@@ -126,10 +112,9 @@ export function createApp(options: AppOptions): Server {
   const publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
   const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
-  const compile =
+  const compile: BenchCompile =
     options.compile ??
-    (async (input: { parser: string; stub: string; binding?: "answer" | "part2"; calls?: BenchCall[] }) =>
-      compileBench(input.parser, input.stub, undefined, input.binding ?? "answer", input.calls ?? []));
+    (async (input) => compileBench(input.parser, input.stub, undefined, input.binding ?? "part1"));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   const imagineFromKey = options.imagineFromKey ?? ((apiKey: string) => xaiImagine({ apiKey }));
   let compiling = false;
@@ -207,7 +192,7 @@ async function handle(
       const solveFile = store.scaffoldFile(scope, "Solve.hs");
       let parser: string;
       let source: string;
-      let binding: "answer" | "part2" = "answer";
+      const binding = part === 2 ? "part2" : "part1";
       if (solveFile) {
         const posted = field(body, "source");
         if (typeof posted !== "string") throw new Error("Solve.hs must be text.");
@@ -218,7 +203,6 @@ async function handle(
         }
         parser = store.scaffoldFile(scope, "Parse.hs")?.source ?? "";
         source = posted;
-        binding = part === 2 ? "part2" : "answer";
       } else {
         const posted = field(body, "stub");
         if (typeof posted !== "string") throw new Error("The stub must be text.");
@@ -230,13 +214,12 @@ async function handle(
         parser = store.parser(when.year, when.day) ?? "";
         source = posted;
       }
-      const calls = solveFile ? benchCalls(store, scope, part) : [];
-      const prepared = prepareBench(parser, source, binding, calls);
+      const prepared = prepareBench(parser, source, binding);
       if (!prepared.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: prepared.output });
         return;
       }
-      const compiled = await compile({ parser, stub: source, binding, calls });
+      const compiled = await compile({ parser, stub: source, binding });
       if (!compiled.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: compiled.output });
         return;
@@ -249,8 +232,7 @@ async function handle(
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req, MAX_SOURCE);
-    const retry = scaffoldRetry(body);
-    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey, retry, liveStops);
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey, liveStops);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/picture") {
@@ -273,20 +255,6 @@ async function handle(
     const source = field(body, "source");
     if (typeof source !== "string") throw new Error("Solve.hs must be text.");
     sendJson(res, 200, saveSolve(store, when.year, when.day, source));
-    return;
-  }
-  if (req.method === "POST" && url.pathname === "/api/scaffold/accept") {
-    const body = await readJson(req, MAX_SCAFFOLD);
-    const when = bodyDay(body);
-    let proposal: ScaffoldProposal;
-    try {
-      proposal = proposalFromClient(field(body, "proposal"));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "The model did not return a scaffold.";
-      sendJson(res, 200, { ok: false, message });
-      return;
-    }
-    sendJson(res, 200, await accept(store, when.year, when.day, proposal));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {
@@ -437,19 +405,6 @@ async function download(
   });
 }
 
-async function accept(
-  store: Store,
-  year: number,
-  day: number,
-  proposal: ScaffoldProposal,
-): Promise<{ ok: true } | { ok: false; message: string }> {
-  return withSpan("scaffold.accept", { "aoc.year": year, "aoc.day": day }, async (span) => {
-    const result = acceptScaffold(store, year, day, proposal);
-    span.setAttribute("scaffold.outcome", result.ok ? "written" : "refused");
-    return result;
-  });
-}
-
 function queryDay(url: URL, now: Date): { year: number; day: number } {
   const year = url.searchParams.get("year");
   const day = url.searchParams.get("day");
@@ -482,7 +437,6 @@ async function serveScaffold(
   modelFromKey: (apiKey: string) => ModelComplete,
   imagine: ImagineImage | undefined,
   imagineFromKey: (apiKey: string) => ImagineImage,
-  retry: ReturnType<typeof scaffoldRetry>,
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
 ): Promise<void> {
   await withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
@@ -520,7 +474,7 @@ async function serveScaffold(
     try {
       const finished = await scaffoldStages(
         complete,
-        scaffoldRequestText(puzzleText(part1, part2), retry.feedback, retry.previous),
+        puzzleText(part1, part2),
         client.signal,
         (progress) => {
           write("update", progress);
@@ -530,38 +484,30 @@ async function serveScaffold(
             write("stage", { ok: false, stage: stage.stage, message: stage.message });
             return;
           }
-          if (stage.stage === "picture" && !storePicture(store, when.year, when.day, stage.proposal.picture)) {
-            write("stage", { ok: false, stage: "picture", message: "The picture was not stored." });
+          try {
+            writeScaffoldStage(store, when.year, when.day, stage.stage, stage.proposal);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "The scaffold was not stored.";
+            write("stage", { ok: false, stage: stage.stage, message });
             return;
           }
-          write("stage", {
-            ok: true,
-            stage: stage.stage,
-            proposal: stage.proposal,
-            diff: diffScaffold(store, scope, stage.proposal),
-          });
+          if (stage.stage === "picture") {
+            write("stage", { ok: true, stage: stage.stage, picture: stage.proposal.picture });
+            return;
+          }
+          write("stage", { ok: true, stage: stage.stage });
         },
         (stage) => stops.signal(stage, client.signal),
         pictureOf,
-        storedStubText(
-          store.scaffoldFile(scope, "Parse.hs")?.source ?? null,
-          store.scaffoldFile(scope, "Solve.hs")?.source ?? null,
-        ),
+        {
+          solveEdited: store.scaffoldFile(scope, "Solve.hs")?.edited === true,
+          parserEdited: store.scaffoldFile(scope, "Parse.hs")?.edited === true,
+        },
       );
-      if (!finished.ok) {
-        finish(finished.reason, finished.reason === "stopped" ? undefined : finished.message);
-        write("result", { ok: false, message: finished.message });
-        endStream(res);
-        return;
-      }
-      finish("proposed");
+      finish("stored");
       span.setAttribute("scaffold.file_count", finished.proposal.files.length);
       span.setAttribute("scaffold.fixture_count", finished.proposal.fixtures.length);
-      write("result", {
-        ok: true,
-        proposal: finished.proposal,
-        diff: diffScaffold(store, scope, finished.proposal),
-      });
+      write("result", { ok: true });
       endStream(res);
     } catch (error) {
       if (client.signal.aborted || res.writableEnded) {
@@ -580,7 +526,7 @@ async function serveScaffold(
 }
 
 function isScaffoldStage(value: unknown): value is ScaffoldStage {
-  return value === "stubs" || value === "tests" || value === "drawing" || value === "picture";
+  return value === "solve" || value === "parser" || value === "tests" || value === "picture";
 }
 
 /** One abort controller per stage of this request. A later request for the same day replaces the map. */
@@ -657,9 +603,12 @@ async function servePicture(
         endStream(res);
         return;
       }
-      if (!storePicture(store, when.year, when.day, finished.proposal.picture)) {
-        finish("refused", "The picture was not stored.");
-        write("result", { ok: false, message: "The picture was not stored." });
+      try {
+        writeScaffoldStage(store, when.year, when.day, "picture", finished.proposal);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "The picture was not stored.";
+        finish("refused", message);
+        write("result", { ok: false, message });
         endStream(res);
         return;
       }
@@ -678,13 +627,6 @@ async function servePicture(
       endStream(res);
     }
   });
-}
-
-/** Store one generated still. Other scaffold files stay as they are. */
-function storePicture(store: Store, year: number, day: number, picture: string | null): boolean {
-  if (picture === null || picture.trim() === "") return false;
-  const stored = acceptScaffold(store, year, day, { files: [], fixtures: [], picture });
-  return stored.ok;
 }
 
 function endStream(res: ServerResponse): void {
@@ -736,14 +678,6 @@ function scaffoldImagine(
   return imagineFromKey(apiKey);
 }
 
-function benchCalls(store: Store, scope: string, part: Part): BenchCall[] {
-  const calls: BenchCall[] = [];
-  for (const fixture of store.scaffoldFixtures(scope)) {
-    if (fixture.part === part && fixture.call) calls.push({ name: fixture.name, call: fixture.call });
-  }
-  return calls;
-}
-
 function scaffoldView(store: Store, year: number, day: number): ScaffoldView | null {
   const scope = scaffoldScope(year, day);
   const parse = store.scaffoldFile(scope, "Parse.hs");
@@ -755,7 +689,6 @@ function scaffoldView(store: Store, year: number, day: number): ScaffoldView | n
     return {
       parser: parse?.source ?? "",
       solve: source,
-      drawing: store.scaffoldFile(scope, "Draw.js")?.source ?? null,
       parts,
       fixtures: store.scaffoldFixtures(scope).map((fixture) => ({
         part: fixture.part,
@@ -771,7 +704,6 @@ function scaffoldView(store: Store, year: number, day: number): ScaffoldView | n
   return {
     parser: store.parser(year, day) ?? "",
     solve: null,
-    drawing: null,
     parts,
     fixtures: store.fixtures(year, day).map((fixture) => ({
       part: fixture.part,

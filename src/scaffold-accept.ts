@@ -11,7 +11,7 @@ import {
 
 export const scaffoldPrompt = readFileSync(new URL("./scaffold-prompt.md", import.meta.url), "utf8");
 
-const PROPOSAL_PATHS = ["Parse.hs", "Solve.hs", "Draw.js"] as const;
+const PROPOSAL_PATHS = ["Parse.hs", "Solve.hs"] as const;
 export type ProposalPath = (typeof PROPOSAL_PATHS)[number];
 
 export type ScaffoldProposal = {
@@ -21,8 +21,8 @@ export type ScaffoldProposal = {
   picture: string | null;
 };
 
-/** Stubs first, then tests and the drawing together, then the picture. */
-export type ScaffoldStage = "stubs" | "tests" | "drawing" | "picture";
+/** The four chats. None of them waits on another. */
+export type ScaffoldStage = "solve" | "parser" | "tests" | "picture";
 
 export type StageUpdate = ModelProgress & { stage: ScaffoldStage };
 
@@ -30,23 +30,12 @@ export type StageResult =
   | { ok: true; stage: ScaffoldStage; proposal: ScaffoldProposal }
   | { ok: false; stage: ScaffoldStage; message: string; reason: "model-error" | "unparsed" | "stopped" };
 
-export type ScaffoldRun =
-  | { ok: true; proposal: ScaffoldProposal }
-  | { ok: false; message: string; reason: "model-error" | "unparsed" | "stopped" };
+export type ScaffoldRun = { ok: true; proposal: ScaffoldProposal };
 
-export type DiffLine = { kind: "same" | "add" | "del"; text: string };
-
-export type FileDiff = {
-  path: ProposalPath;
-  action: "add" | "replace" | "same" | "keep" | "blocked" | "append";
-  note: string | null;
-  lines: DiffLine[];
-};
-
-export type ScaffoldDiff = {
-  files: FileDiff[];
-  fixtures: ScaffoldProposal["fixtures"];
-  refusal: string | null;
+/** Skip a chat whose stored file has been edited. Tests and picture always run. */
+export type ScaffoldChats = {
+  solveEdited?: boolean;
+  parserEdited?: boolean;
 };
 
 /**
@@ -57,60 +46,6 @@ export function puzzleText(part1: string, part2: string | null): string {
   const first = partArticle(part1, 1) ?? part1;
   if (part2 === null) return first;
   return `${first}\n\n${partArticle(part2, 2) ?? part2}`;
-}
-
-const FEEDBACK_LIMIT = 4000;
-
-export type PreviousAttempt = {
-  files: ScaffoldProposal["files"];
-  fixtures: ScaffoldProposal["fixtures"];
-};
-
-/**
- * The model sees the puzzle alone unless this attempt was sent back.
- * Feedback and the rejected files and fixtures go ahead of the puzzle. The picture does not.
- */
-export function scaffoldRequestText(puzzle: string, feedback: string, previous: PreviousAttempt | null): string {
-  const note = feedback.trim();
-  const files = previous?.files ?? [];
-  const fixtures = previous?.fixtures ?? [];
-  if (note === "" && files.length === 0 && fixtures.length === 0) return puzzle;
-  const blocks = ["The previous attempt was not accepted."];
-  if (note !== "") blocks.push(`What should change:\n${note}`);
-  if (files.length > 0 || fixtures.length > 0) {
-    const pieces = [
-      ...files.map((file) => `----- ${file.path}\n${file.source}`),
-      ...fixtures.map((fixture) => {
-        const call = fixture.call ? `\ncall: ${fixture.call}` : "";
-        return `----- fixture\npart: ${fixture.part}\nname: ${fixture.name}\ninput:\n${fixture.input}\nexpected: ${fixture.expected}${call}`;
-      }),
-    ];
-    blocks.push(`Previous attempt:\n${pieces.join("\n\n")}`);
-  }
-  blocks.push("The puzzle follows.");
-  blocks.push(puzzle);
-  return blocks.join("\n\n");
-}
-
-/** Feedback and the rejected attempt from a scaffold retry. A picture on that attempt is dropped. */
-export function scaffoldRetry(body: unknown): { feedback: string; previous: PreviousAttempt | null } {
-  if (typeof body !== "object" || body === null) return { feedback: "", previous: null };
-  const record = body as Record<string, unknown>;
-  if (record.feedback !== undefined && typeof record.feedback !== "string") throw new Error("Feedback must be text.");
-  const feedback = typeof record.feedback === "string" ? record.feedback.trim() : "";
-  if (feedback.length > FEEDBACK_LIMIT) throw new Error("The feedback is too long.");
-  const raw = record.previous;
-  if (raw === undefined || raw === null) return { feedback, previous: null };
-  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("The previous attempt is not a scaffold.");
-  const attempt = { ...(raw as Record<string, unknown>) };
-  delete attempt.picture;
-  if (attempt.files !== undefined && !Array.isArray(attempt.files)) throw new Error("The scaffold has no files.");
-  if (attempt.fixtures !== undefined && !Array.isArray(attempt.fixtures)) throw new Error("The scaffold has no fixtures.");
-  const files = Array.isArray(attempt.files) ? attempt.files : [];
-  const fixtures = Array.isArray(attempt.fixtures) ? attempt.fixtures : [];
-  if (files.length === 0 && fixtures.length === 0) return { feedback, previous: null };
-  const proposal = proposalFromClient({ files, fixtures });
-  return { feedback, previous: { files: proposal.files, fixtures: proposal.fixtures } };
 }
 
 /** The shared instructions plus the one stage this chat is writing. */
@@ -126,11 +61,11 @@ export function stagePrompt(stage: ScaffoldStage): string {
 }
 
 /**
- * Stubs, then the fixture chat and the drawing chat together, then the picture.
- * A stub failure stops the run. A later failure is reported and the other chats still finish.
- * The picture waits until the fixture chat and the drawing chat have both settled.
+ * Solve, parser, tests, and picture start together.
+ * A failure in one is reported through onStage. The others still finish.
+ * The parent signal aborts every chat. A stage signal stops that chat.
  * The picture chat writes a prompt. `imagine` then requests the still.
- * `stageSignal`, when set, aborts one chat. The parent signal still aborts every chat.
+ * The user text is the puzzle alone.
  */
 export async function scaffoldStages(
   complete: ModelComplete,
@@ -140,31 +75,30 @@ export async function scaffoldStages(
   onStage: (result: StageResult) => void,
   stageSignal?: (stage: ScaffoldStage) => AbortSignal,
   imagine?: ImagineImage,
-  stored = "",
+  options: ScaffoldChats = {},
 ): Promise<ScaffoldRun> {
+  if (signal.aborted) throw abortError();
   const forStage = (stage: ScaffoldStage) => stageSignal?.(stage) ?? signal;
-  const stubsUser = stored === "" ? puzzle : `${stored}\n\n${puzzle}`;
-  const stubs = await runStage(complete, "stubs", stubsUser, signal, forStage("stubs"), onUpdate, onStage);
-  if (!stubs.ok) return { ok: false, message: stubs.message, reason: stubs.reason };
+  const jobs: Promise<StageResult>[] = [];
+  const start = (stage: ScaffoldStage) => {
+    jobs.push(runStage(complete, stage, puzzle, signal, forStage(stage), onUpdate, onStage, imagine));
+  };
+  if (!options.solveEdited) start("solve");
+  if (!options.parserEdited) start("parser");
+  start("tests");
+  start("picture");
 
-  const withStubs = stubContext(puzzle, stubs.proposal);
-  const settled = await Promise.allSettled([
-    runStage(complete, "tests", withStubs, signal, forStage("tests"), onUpdate, onStage),
-    runStage(complete, "drawing", withStubs, signal, forStage("drawing"), onUpdate, onStage),
-  ]);
+  const settled = await Promise.allSettled(jobs);
   if (signal.aborted) throw abortError();
 
-  let proposal = stubs.proposal;
+  let proposal: ScaffoldProposal = { files: [], fixtures: [], picture: null };
   for (const item of settled) {
     if (item.status === "rejected") {
-      if (signal.aborted || isAbort(item.reason)) throw item.reason instanceof Error ? item.reason : abortError();
+      if (isAbort(item.reason)) throw item.reason instanceof Error ? item.reason : abortError();
       continue;
     }
     if (item.value.ok) proposal = mergeProposals(proposal, item.value.proposal);
   }
-
-  const picture = await runStage(complete, "picture", puzzle, signal, forStage("picture"), onUpdate, onStage, imagine);
-  if (picture.ok) proposal = mergeProposals(proposal, picture.proposal);
   return { ok: true, proposal };
 }
 
@@ -175,38 +109,26 @@ export function proposalFromModel(text: string): ScaffoldProposal {
 /** Keep the one piece this stage was asked for. A full reply still yields only that piece. */
 export function proposalForStage(text: string, stage: ScaffoldStage): ScaffoldProposal {
   const record = modelRecord(text);
-  if (stage === "stubs") {
-    const listed = Array.isArray(record.files) ? record.files : [];
-    const wanted = listed.filter(
-      (file) => isFileRecord(file) && (file.path === "Parse.hs" || file.path === "Solve.hs"),
-    );
-    if (!wanted.some((file) => isFileRecord(file) && file.path === "Parse.hs")) {
-      throw new Error("The scaffold has no Parse.hs.");
-    }
-    if (!wanted.some((file) => isFileRecord(file) && file.path === "Solve.hs")) {
-      throw new Error("The scaffold has no Solve.hs.");
-    }
+  if (stage === "solve") {
+    const wanted = listed(record.files).filter((file) => isFileRecord(file) && file.path === "Solve.hs");
+    if (wanted.length === 0) throw new Error("The scaffold has no Solve.hs.");
+    const proposal = proposalFromClient({ files: wanted });
+    const solve = proposal.files.find((file) => file.path === "Solve.hs");
+    if (!solve) throw new Error("The scaffold has no Solve.hs.");
+    return { files: [solve], fixtures: [], picture: null };
+  }
+  if (stage === "parser") {
+    const wanted = listed(record.files).filter((file) => isFileRecord(file) && file.path === "Parse.hs");
+    if (wanted.length === 0) throw new Error("The scaffold has no Parse.hs.");
     const proposal = proposalFromClient({ files: wanted });
     const parse = proposal.files.find((file) => file.path === "Parse.hs");
-    const solve = proposal.files.find((file) => file.path === "Solve.hs");
     if (!parse) throw new Error("The scaffold has no Parse.hs.");
-    if (!solve) throw new Error("The scaffold has no Solve.hs.");
-    return { files: [parse, solve], fixtures: [], picture: null };
+    return { files: [parse], fixtures: [], picture: null };
   }
   if (stage === "tests") {
     if (!Array.isArray(record.fixtures)) throw new Error("The scaffold has no fixtures.");
     const proposal = proposalFromClient({ fixtures: record.fixtures });
     return { files: [], fixtures: proposal.fixtures, picture: null };
-  }
-  if (stage === "drawing") {
-    const files = Array.isArray(record.files)
-      ? record.files.filter((file) => isFileRecord(file) && file.path === "Draw.js")
-      : [];
-    if (files.length === 0) throw new Error("The scaffold has no Draw.js.");
-    const proposal = proposalFromClient({ files });
-    const draw = proposal.files.find((file) => file.path === "Draw.js");
-    if (!draw) throw new Error("The scaffold has no Draw.js.");
-    return { files: [draw], fixtures: [], picture: null };
   }
   throw new Error("The picture stage returns a prompt.");
 }
@@ -224,7 +146,7 @@ export function proposalFromClient(value: unknown): ScaffoldProposal {
   if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
   const record = value as Record<string, unknown>;
   if (record.files !== undefined && !Array.isArray(record.files)) throw new Error("The scaffold has no files.");
-  const files = (Array.isArray(record.files) ? record.files : []).map(asFile);
+  const files = listed(record.files).flatMap((value) => (isDrawFile(value) ? [] : [asFile(value)]));
   const seen = new Set<string>();
   for (const file of files) {
     if (seen.has(file.path)) throw new Error(`${file.path} is listed twice.`);
@@ -250,94 +172,34 @@ export function proposalFromClient(value: unknown): ScaffoldProposal {
   return { files, fixtures, picture };
 }
 
-export function diffScaffold(store: Store, scope: string, proposal: ScaffoldProposal): ScaffoldDiff {
-  const blocked = blockedPaths(store, scope, proposal);
-  const files: FileDiff[] = [];
-  for (const path of PROPOSAL_PATHS) {
-    const next = proposal.files.find((file) => file.path === path);
-    const stored = store.scaffoldFile(scope, path);
-    if (!next && !stored) continue;
-    if (!next) continue;
-    if (path === "Solve.hs" && stored) {
-      const merged = mergedSolve(stored.source, next.source);
-      if (merged === stored.source) {
-        files.push({
-          path,
-          action: stored.source === next.source ? "same" : "keep",
-          note: stored.source === next.source ? "Unchanged." : "Solve.hs is the human's file and is left as it is.",
-          lines: [],
-        });
-      } else {
-        files.push({
-          path,
-          action: "append",
-          note: "New stubs are appended. The rest of Solve.hs stays.",
-          lines: lineDiff(stored.source, merged),
-        });
-      }
-      continue;
-    }
-    if (!stored) {
-      files.push({ path, action: "add", note: null, lines: lineDiff("", next.source) });
-      continue;
-    }
-    if (stored.source === next.source) {
-      files.push({ path, action: "same", note: "Unchanged.", lines: [] });
-      continue;
-    }
-    files.push({
-      path,
-      action: blocked.includes(path) ? "blocked" : "replace",
-      note: null,
-      lines: lineDiff(stored.source, next.source),
-    });
-  }
-  return { files, fixtures: proposal.fixtures, refusal: editedRefusal(blocked) };
-}
-
-export function acceptScaffold(
+/**
+ * Store the piece this stage returned. Solve and parser do not wait for the other chats.
+ * An edited Solve.hs or Parse.hs is left as it is. Tests replace the fixture list.
+ */
+export function writeScaffoldStage(
   store: Store,
   year: number,
   day: number,
+  stage: ScaffoldStage,
   proposal: ScaffoldProposal,
-): { ok: true } | { ok: false; message: string } {
+): void {
   const scope = scaffoldScope(year, day);
-  try {
-    store.transaction(() => {
-      const diff = diffScaffold(store, scope, proposal);
-      if (diff.refusal) throw new Refusal(diff.refusal);
-      for (const file of proposal.files) {
-        if (file.path === "Solve.hs") {
-          const existing = store.scaffoldFile(scope, "Solve.hs");
-          const source = existing === null ? file.source : mergedSolve(existing.source, file.source);
-          if (existing === null || source !== existing.source) {
-            store.putScaffoldFile({ scope, path: "Solve.hs", role: "human", source });
-          }
-          continue;
-        }
-        const stored = store.scaffoldFile(scope, file.path);
-        if (stored?.source === file.source) continue;
-        store.putGeneratedScaffoldFile(scope, file.path, file.source);
-      }
-      for (const fixture of proposal.fixtures) {
-        store.putScaffoldFixture({ scope, ...fixture });
-      }
-      if (proposal.picture !== null) store.putPicture(scope, imageBytes(proposal.picture));
-      const proposedParse = proposal.files.find((file) => file.path === "Parse.hs");
-      const proposedSolve = proposal.files.find((file) => file.path === "Solve.hs");
-      const parseSource = proposedParse?.source ?? store.scaffoldFile(scope, "Parse.hs")?.source ?? null;
-      const shouldExport = proposedParse !== undefined || (proposedSolve !== undefined && parseSource !== null);
-      if (shouldExport) {
-        if (parseSource === null) throw new Error("The scaffold has no Parse.hs.");
-        const storedSolve = store.scaffoldFile(scope, "Solve.hs")?.source ?? proposedSolve?.source ?? null;
-        store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseSource, storedSolve));
-      }
-    });
-  } catch (error) {
-    if (error instanceof Refusal) return { ok: false, message: error.message };
-    throw error;
-  }
-  return { ok: true };
+  store.transaction(() => {
+    if (stage === "solve") {
+      if (writeSolve(store, scope, proposal)) rewriteExport(store, scope);
+      return;
+    }
+    if (stage === "parser") {
+      if (writeParse(store, scope, proposal)) rewriteExport(store, scope);
+      return;
+    }
+    if (stage === "tests") {
+      store.replaceScaffoldFixtures(scope, proposal.fixtures);
+      return;
+    }
+    if (proposal.picture === null) throw new Error("The picture was not stored.");
+    store.putPicture(scope, imageBytes(proposal.picture));
+  });
 }
 
 /** The human's edit of Solve.hs. Export.hs is rewritten from the stored parser. */
@@ -352,8 +214,15 @@ export function saveSolve(
   const existing = store.scaffoldFile(scope, "Solve.hs");
   const parseSource = store.scaffoldFile(scope, "Parse.hs")?.source ?? null;
   if (!existing && parseSource === null) return { ok: false, message: "This day has no scaffold." };
+  const changed = existing === null || existing.source !== source;
   store.transaction(() => {
-    store.putScaffoldFile({ scope, path: "Solve.hs", role: "human", source });
+    store.putScaffoldFile({
+      scope,
+      path: "Solve.hs",
+      role: "human",
+      source,
+      ...(changed ? { edited: true } : {}),
+    });
     if (parseSource !== null) {
       store.putGeneratedScaffoldFile(scope, "Export.hs", exportSource(parseSource, source));
     }
@@ -483,14 +352,6 @@ export async function scaffoldPicture(
   return runStage(complete, "picture", puzzle, signal, signal, onUpdate, () => {}, imagine);
 }
 
-function stubContext(puzzle: string, stubs: ScaffoldProposal): string {
-  const blocks = (["Parse.hs", "Solve.hs"] as const).flatMap((path) => {
-    const file = stubs.files.find((item) => item.path === path);
-    return file ? [`----- ${path}\n${file.source}`] : [];
-  });
-  return `${puzzle}\n\n${blocks.join("\n\n")}`;
-}
-
 function mergeProposals(current: ScaffoldProposal, next: ScaffoldProposal): ScaffoldProposal {
   const files = [...current.files];
   for (const file of next.files) {
@@ -503,6 +364,35 @@ function mergeProposals(current: ScaffoldProposal, next: ScaffoldProposal): Scaf
     fixtures: next.fixtures.length > 0 ? next.fixtures : current.fixtures,
     picture: next.picture ?? current.picture,
   };
+}
+
+function writeSolve(store: Store, scope: string, proposal: ScaffoldProposal): boolean {
+  const next = proposal.files.find((file) => file.path === "Solve.hs");
+  if (!next) throw new Error("The scaffold has no Solve.hs.");
+  const existing = store.scaffoldFile(scope, "Solve.hs");
+  if (existing?.edited) return false;
+  if (existing?.source === next.source) return true;
+  store.putScaffoldFile({ scope, path: "Solve.hs", role: "human", source: next.source });
+  return true;
+}
+
+function writeParse(store: Store, scope: string, proposal: ScaffoldProposal): boolean {
+  const next = proposal.files.find((file) => file.path === "Parse.hs");
+  if (!next) throw new Error("The scaffold has no Parse.hs.");
+  const existing = store.scaffoldFile(scope, "Parse.hs");
+  if (existing?.edited) return false;
+  if (existing?.source === next.source) return true;
+  store.putGeneratedScaffoldFile(scope, "Parse.hs", next.source);
+  return true;
+}
+
+function rewriteExport(store: Store, scope: string): void {
+  const parse = store.scaffoldFile(scope, "Parse.hs");
+  const solve = store.scaffoldFile(scope, "Solve.hs");
+  if (!parse || !solve) return;
+  const source = exportSource(parse.source, solve.source);
+  if (store.scaffoldFile(scope, "Export.hs")?.source === source) return;
+  store.putGeneratedScaffoldFile(scope, "Export.hs", source);
 }
 
 function modelRecord(text: string): Record<string, unknown> {
@@ -524,8 +414,16 @@ function modelRecord(text: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function listed(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
 function isFileRecord(value: unknown): value is { path: unknown } {
   return typeof value === "object" && value !== null && "path" in value;
+}
+
+function isDrawFile(value: unknown): boolean {
+  return isFileRecord(value) && value.path === "Draw.js";
 }
 
 function abortError(): Error {
@@ -534,31 +432,6 @@ function abortError(): Error {
 
 function isAbort(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
-}
-
-class Refusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "Refusal";
-  }
-}
-
-function blockedPaths(store: Store, scope: string, proposal: ScaffoldProposal): ProposalPath[] {
-  const blocked: ProposalPath[] = [];
-  for (const path of ["Parse.hs", "Draw.js"] as const) {
-    const next = proposal.files.find((file) => file.path === path);
-    if (!next) continue;
-    const stored = store.scaffoldFile(scope, path);
-    if (stored?.edited && stored.source !== next.source) blocked.push(path);
-  }
-  return blocked;
-}
-
-function editedRefusal(paths: string[]): string | null {
-  if (paths.length === 0) return null;
-  const listed = paths.length === 1 ? paths[0] : `${paths.slice(0, -1).join(", ")} and ${paths.at(-1)}`;
-  const verb = paths.length === 1 ? "has" : "have";
-  return `${listed} ${verb} been edited, so this scaffold was not written.`;
 }
 
 const SIMPLE_MODULE = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -604,7 +477,7 @@ export function exportSource(parseSource: string, solveSource: string | null): s
     "  seq (DayParse.parse source) (pure ())",
   );
   if (solveSource !== null) {
-    for (const part of ["answer", "part2"] as const) {
+    for (const part of ["part1", "part2"] as const) {
       if (!hasPartBinding(solveSource, part)) continue;
       lines.push(
         "",
@@ -626,8 +499,8 @@ function moduleImportName(source: string, fallback: string): string {
   return declared;
 }
 
-function hasPartBinding(source: string, name: "answer" | "part2"): boolean {
-  // Arguments are allowed: `answer _ = 0` is a binding, not only `answer =` or `answer ::`.
+function hasPartBinding(source: string, name: "part1" | "part2"): boolean {
+  // Arguments are allowed: `part1 _ = 0` is a binding, not only `part1 =` or `part1 ::`.
   return new RegExp(`^${name}(?:\\s+\\S+)*\\s*(?:::|=)`, "m").test(source);
 }
 
@@ -635,7 +508,7 @@ function asFile(value: unknown): { path: ProposalPath; source: string } {
   if (typeof value !== "object" || value === null) throw new Error("The model did not return a scaffold.");
   const record = value as Record<string, unknown>;
   if (record.path === "Export.hs") throw new Error("The app writes Export.hs.");
-  if (!isProposalPath(record.path)) throw new Error("Scaffold files are Parse.hs, Solve.hs, and Draw.js.");
+  if (!isProposalPath(record.path)) throw new Error("Scaffold files are Parse.hs and Solve.hs.");
   if (typeof record.source !== "string" || record.source.length === 0) {
     throw new Error(`${record.path} is empty.`);
   }
@@ -686,143 +559,6 @@ function asFixture(value: unknown): ScaffoldProposal["fixtures"][number] {
   };
 }
 
-const BINDING_LINE = /^([A-Za-z][A-Za-z0-9_']*)\b/;
-const SKIP_BINDING = /^(?:module|import|data|type|newtype|class|instance|infix|infixl|infixr)\b|^\{-#/;
-
-/** Top-level names in a Haskell module. Imports and declarations of types are not bindings. */
-function bindingNames(source: string): Set<string> {
-  const names = new Set<string>();
-  for (const line of source.split("\n")) {
-    if (SKIP_BINDING.test(line) || line.startsWith("--") || line.startsWith(" ") || line.startsWith("\t")) continue;
-    const named = BINDING_LINE.exec(line);
-    if (named) names.add(named[1]);
-  }
-  return names;
-}
-
-/** Binding blocks in `proposed` whose names are not already in `stored`. */
-export function appendedStubs(stored: string, proposed: string): string {
-  const have = bindingNames(stored);
-  const blocks: string[] = [];
-  let lines: string[] = [];
-  let name: string | null = null;
-  const flush = () => {
-    if (name && !have.has(name)) {
-      const text = lines.join("\n").trim();
-      if (text !== "") blocks.push(text);
-    }
-    lines = [];
-    name = null;
-  };
-  for (const line of proposed.split("\n")) {
-    if (SKIP_BINDING.test(line)) {
-      flush();
-      continue;
-    }
-    const named = BINDING_LINE.exec(line);
-    if (named && !line.startsWith(" ") && !line.startsWith("\t") && !line.startsWith("--")) {
-      if (name !== named[1]) flush();
-      name = named[1];
-      lines.push(line);
-      continue;
-    }
-    if (name) lines.push(line);
-  }
-  flush();
-  return blocks.join("\n\n");
-}
-
-function extendExportList(source: string, names: Set<string>): string {
-  if (names.size === 0) return source;
-  return source.replace(
-    /^(\s*module\s+[A-Za-z][A-Za-z0-9_'.]*\s*)\(([^)]*)\)/m,
-    (match, head: string, list: string) => {
-      const present = new Set(
-        list
-          .split(",")
-          .map((item) => item.trim())
-          .filter((item) => item !== ""),
-      );
-      const adding = [...names].filter((binding) => !present.has(binding));
-      if (adding.length === 0) return match;
-      const body = list.trim().replace(/,\s*$/, "");
-      const prefix = body === "" ? "" : `${body}, `;
-      return `${head}(${prefix}${adding.join(", ")})`;
-    },
-  );
-}
-
-/**
- * The human's Solve.hs plus stubs the proposal introduces.
- * A binding that is already there is left as it is.
- */
-export function mergedSolve(stored: string, proposed: string): string {
-  const extra = appendedStubs(stored, proposed);
-  if (extra === "") return stored;
-  const withExports = extendExportList(stored, bindingNames(extra));
-  const base = withExports.endsWith("\n") ? withExports : `${withExports}\n`;
-  return `${base}\n${extra.endsWith("\n") ? extra : `${extra}\n`}`;
-}
-
-/** Files already stored, shown to the stubs chat ahead of the puzzle. Empty when this day has none. */
-export function storedStubText(parseSource: string | null, solveSource: string | null): string {
-  const blocks: string[] = [];
-  if (parseSource) blocks.push(`----- Parse.hs\n${parseSource}`);
-  if (solveSource) blocks.push(`----- Solve.hs\n${solveSource}`);
-  if (blocks.length === 0) return "";
-  return `The day already has these files. Keep every Solve.hs binding that is already here, and add a stub for each new step.\n\n${blocks.join("\n\n")}`;
-}
-
 function isProposalPath(path: unknown): path is ProposalPath {
-  return path === "Parse.hs" || path === "Solve.hs" || path === "Draw.js";
-}
-
-function lineDiff(before: string, after: string): DiffLine[] {
-  const older = linesOf(before);
-  const newer = linesOf(after);
-  if (older.length * newer.length > 400_000) {
-    return [
-      ...older.map((text) => ({ kind: "del" as const, text })),
-      ...newer.map((text) => ({ kind: "add" as const, text })),
-    ];
-  }
-  const next = Array.from({ length: older.length + 1 }, () => new Array<number>(newer.length + 1).fill(0));
-  for (let row = older.length - 1; row >= 0; row -= 1) {
-    for (let col = newer.length - 1; col >= 0; col -= 1) {
-      next[row][col] =
-        older[row] === newer[col] ? next[row + 1][col + 1] + 1 : Math.max(next[row + 1][col], next[row][col + 1]);
-    }
-  }
-  const lines: DiffLine[] = [];
-  let row = 0;
-  let col = 0;
-  while (row < older.length && col < newer.length) {
-    if (older[row] === newer[col]) {
-      lines.push({ kind: "same", text: older[row] });
-      row += 1;
-      col += 1;
-    } else if (next[row + 1][col] >= next[row][col + 1]) {
-      lines.push({ kind: "del", text: older[row] });
-      row += 1;
-    } else {
-      lines.push({ kind: "add", text: newer[col] });
-      col += 1;
-    }
-  }
-  while (row < older.length) {
-    lines.push({ kind: "del", text: older[row] });
-    row += 1;
-  }
-  while (col < newer.length) {
-    lines.push({ kind: "add", text: newer[col] });
-    col += 1;
-  }
-  return lines;
-}
-
-function linesOf(source: string): string[] {
-  if (source === "") return [];
-  const lines = source.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  return lines;
+  return path === "Parse.hs" || path === "Solve.hs";
 }

@@ -217,26 +217,6 @@ describe("workshop server", () => {
 		});
 	});
 
-	test("the grid page plays a shared scene and keeps snow off when motion is reduced", async () => {
-		const http = recorder();
-		await withServer(UNLOCK, http.get, async ({ base }) => {
-			const html = await fetch(`${base}/grid`).then((response) => response.text());
-			expect(html).toContain('id="grid"');
-			expect(html).toContain('id="snow"');
-			expect(html).toContain('src="/grid-demo.js"');
-			const module = await fetch(`${base}/grid.js`).then((response) => response.text());
-			expect(module).toContain("export function mountGrid");
-			expect(module).toContain("prefers-reduced-motion: reduce");
-			const demo = await fetch(`${base}/grid-demo.js`).then((response) => response.text());
-			expect(demo).toContain('from "./grid.js"');
-			expect(demo).toContain("prefersReducedMotion");
-			const css = await fetch(`${base}/app.css`).then((response) => response.text());
-			expect(css).toContain(".grid-cell.is-marked");
-			expect(css).toContain(".snow");
-			expect(http.calls).toEqual([]);
-		});
-	});
-
 	test("the page shell contains the session dialog and hides snow when motion is reduced", async () => {
 		const http = recorder();
 		await withServer(UNLOCK, http.get, async ({ base }) => {
@@ -258,6 +238,10 @@ describe("workshop server", () => {
 			expect(await icon.text()).toContain("#a93226");
 			const snow = await fetch(`${base}/snow.js`).then((response) => response.text());
 			expect(snow).toContain("export function renderSnow");
+			expect((await fetch(`${base}/grid`)).status).toBe(404);
+			expect((await fetch(`${base}/grid.html`)).status).toBe(404);
+			expect((await fetch(`${base}/grid.js`)).status).toBe(404);
+			expect((await fetch(`${base}/grid-demo.js`)).status).toBe(404);
 			const guesses = await fetch(`${base}/guesses.js`).then((response) => response.text());
 			expect(guesses).toContain("export function guessPanel");
 			const scratch = await fetch(`${base}/scratch.js`).then((response) => response.text());
@@ -312,9 +296,9 @@ describe("workshop server", () => {
 	});
 
 	test("a Solve.hs run compiles the source on screen", async () => {
-		const seen: Array<{ binding?: string; stub: string; calls?: { name: string; call: string }[] }> = [];
+		const seen: Array<{ binding?: string; stub: string }> = [];
 		const compile: BenchCompile = async (input) => {
-			seen.push({ binding: input.binding, stub: input.stub, calls: input.calls });
+			seen.push({ binding: input.binding, stub: input.stub });
 			return { ok: true, wasm: Buffer.from("wasm") };
 		};
 		const http = recorder();
@@ -332,14 +316,14 @@ describe("workshop server", () => {
 					scope: "2025/3",
 					path: "Solve.hs",
 					role: "human",
-					source: "module Solve where\nanswer _ = 0\n",
+					source: "module Solve where\npart1 _ = 0\n",
 				});
 				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source: "   " })).toEqual({
 					status: 200,
 					body: { ok: false, reason: "compile", output: "Solve.hs is empty." },
 				});
 				expect(seen).toEqual([]);
-				const source = "module Solve where\nanswer _ = 1\npart2 _ = 2\n";
+				const source = "module Solve where\npart1 _ = 1\npart2 _ = 2\n";
 				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source })).toEqual({
 					status: 200,
 					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
@@ -349,8 +333,8 @@ describe("workshop server", () => {
 					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
 				});
 				expect(seen).toEqual([
-					{ binding: "answer", stub: source, calls: [] },
-					{ binding: "part2", stub: source, calls: [] },
+					{ binding: "part1", stub: source },
+					{ binding: "part2", stub: source },
 				]);
 				store.putScaffoldFixture({
 					scope: "2025/3",
@@ -364,10 +348,7 @@ describe("workshop server", () => {
 					status: 200,
 					body: { ok: true },
 				});
-				expect(seen[2]).toMatchObject({
-					binding: "answer",
-					calls: [{ name: "from 11", call: "rotate 11 (R 8)" }],
-				});
+				expect(seen[2]).toEqual({ binding: "part1", stub: source });
 				const day = await get(base, "/api/day?year=2025&day=3");
 				expect(day.scaffold).toMatchObject({
 					fixtures: [{ part: 1, name: "from 11", call: "rotate 11 (R 8)", expected: "19" }],
@@ -418,18 +399,23 @@ describe("workshop server", () => {
 		);
 	});
 
-	test("a stubbed model response diffs the stored page, and accept refuses an edited file", async () => {
+	test("a solve stage stores Solve.hs when that chat returns", async () => {
 		const part1 = "stored-part-one-9f3a";
 		const part2 = "stored-part-two-9f3a";
-		let seen = "";
+		const users = new Set<string>();
 		let calls = 0;
-		const model: ModelComplete = async ({ user }) => {
+		let releaseOthers = () => {};
+		const others = new Promise<void>((resolve) => {
+			releaseOthers = resolve;
+		});
+		const model: ModelComplete = async ({ system, user }) => {
 			calls += 1;
-			seen = user;
+			users.add(user);
+			if (stageOf(system) !== "solve") await others;
 			return JSON.stringify({
 				files: [
 					{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-					{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+					{ path: "Solve.hs", source: "module Solve where\npart1 _ = 0\n" },
 					{ path: "Draw.js", source: "export function mount() {}\n" },
 				],
 				fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
@@ -450,29 +436,25 @@ describe("workshop server", () => {
 
 				store.putPage({ year: 2025, day: 3, part: 1, text: part1, fetchedAt: UNLOCK });
 				store.putPage({ year: 2025, day: 3, part: 2, text: part2, fetchedAt: UNLOCK });
-				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
-				expect(seen).toBe(`${part1}\n\n${part2}`);
+				const pending = post(base, "/api/scaffold", { year: 2025, day: 3 });
+				await waitFor(() => store.scaffoldFile("2025/3", "Solve.hs") !== null);
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(false);
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+				releaseOthers();
+				const asked = await pending;
+				expect(users).toEqual(new Set([`${part1}\n\n${part2}`]));
 				expect(JSON.stringify({ year: 2025, day: 3 })).not.toContain(part1);
 				expect(calls).toBe(4);
 				expect(http.calls).toEqual([]);
-				expect(asked.status).toBe(200);
-				expect(asked.body.ok).toBe(true);
-				const diff = asked.body.diff as { files: { path: string; action: string; lines: { kind: string; text: string }[] }[] };
-				expect(diff.files.find((file) => file.path === "Parse.hs")).toMatchObject({
-					action: "add",
-					lines: [
-						{ kind: "add", text: "module Parse where" },
-						{ kind: "add", text: "parse = Input" },
-					],
-				});
-
-				expect(await post(base, "/api/scaffold/accept", { year: 2025, day: 3, proposal: asked.body.proposal })).toEqual({
-					status: 200,
-					body: { ok: true },
-				});
+				expect(asked).toEqual({ status: 200, body: { ok: true } });
 				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "part1"');
 				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
 				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+				expect((await post(base, "/api/scaffold/accept", { year: 2025, day: 3 })).status).toBe(404);
 
 				store.putScaffoldFile({
 					scope: "2025/3",
@@ -480,15 +462,9 @@ describe("workshop server", () => {
 					role: "generated",
 					source: "module Parse where\nhuman\n",
 				});
-				const proposal = asked.body.proposal as { files: { path: string; source: string }[] };
-				proposal.files = proposal.files.map((file) =>
-					file.path === "Parse.hs" ? { ...file, source: "module Parse where\nmodel\n" } : file,
-				);
-				const refused = await post(base, "/api/scaffold/accept", { year: 2025, day: 3, proposal });
-				expect(refused.body).toEqual({
-					ok: false,
-					message: "Parse.hs has been edited, so this scaffold was not written.",
-				});
+				releaseOthers();
+				const again = await post(base, "/api/scaffold", { year: 2025, day: 3 });
+				expect(again.body).toEqual({ ok: true });
 				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
 				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
 			},
@@ -554,39 +530,23 @@ describe("workshop server", () => {
 		);
 	});
 
-	test("stubs finish before the tests and the drawing overlap, and the picture waits", async () => {
+	test("solve, parser, tests, and picture run together on the puzzle alone", async () => {
 		const order: string[] = [];
 		const users = new Map<string, string>();
-		let testsStarted = false;
-		let drawingStarted = false;
-		let pictureStarted = false;
-		let releaseTests: () => void = () => {};
-		let releaseDrawing: () => void = () => {};
-		const testsGate = new Promise<void>((resolve) => {
-			releaseTests = resolve;
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
 		});
-		const drawingGate = new Promise<void>((resolve) => {
-			releaseDrawing = resolve;
-		});
-		let markBoth: () => void = () => {};
-		const bothStarted = new Promise<void>((resolve) => {
-			markBoth = resolve;
+		let mark = () => {};
+		const allStarted = new Promise<void>((resolve) => {
+			mark = resolve;
 		});
 		const model: ModelComplete = async ({ system, user }) => {
 			const stage = stageOf(system);
 			order.push(stage);
 			users.set(stage, user);
-			if (stage === "tests") {
-				testsStarted = true;
-				if (drawingStarted) markBoth();
-				await testsGate;
-			} else if (stage === "drawing") {
-				drawingStarted = true;
-				if (testsStarted) markBoth();
-				await drawingGate;
-			} else if (stage === "picture") {
-				pictureStarted = true;
-			}
+			if (order.length === 4) mark();
+			await gate;
 			return fullScaffold();
 		};
 		await withServer(
@@ -594,55 +554,50 @@ describe("workshop server", () => {
 			recorder().get,
 			async ({ base, store }) => {
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
-				const response = await fetch(`${base}/api/scaffold`, {
+				const pending = fetch(`${base}/api/scaffold`, {
 					method: "POST",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
 				try {
 					await Promise.race([
-						bothStarted,
+						allStarted,
 						new Promise<never>((_, reject) => {
-							setTimeout(() => reject(new Error("tests and drawing did not overlap")), 500);
+							setTimeout(() => reject(new Error("the four chats did not start together")), 500);
 						}),
 					]);
-					expect(order[0]).toBe("stubs");
-					expect(pictureStarted).toBe(false);
-					expect(testsStarted).toBe(true);
-					expect(drawingStarted).toBe(true);
-					expect(users.get("stubs")).toBe("stored-part-one");
-					expect(users.get("tests")).toContain("----- Parse.hs");
-					expect(users.get("tests")).toContain("----- Solve.hs");
-					expect(users.get("drawing")).toContain("module Solve where");
-					releaseTests();
-					releaseDrawing();
-					const events = parseSse(await response.text());
-					expect(order.at(-1)).toBe("picture");
-					expect(new Set(order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+					expect(new Set(order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
+					expect(users.get("solve")).toBe("stored-part-one");
+					expect(users.get("parser")).toBe("stored-part-one");
+					expect(users.get("tests")).toBe("stored-part-one");
 					expect(users.get("picture")).toBe("stored-part-one");
+					release();
+					const events = parseSse(await (await pending).text());
 					const stages = events.filter((event) => event.event === "stage");
-					expect(stages[0]?.data.stage).toBe("stubs");
-					expect(stages.at(-1)?.data.stage).toBe("picture");
 					expect(stages.map((event) => event.data.stage)).toEqual(
-						expect.arrayContaining(["stubs", "tests", "drawing", "picture"]),
+						expect.arrayContaining(["solve", "parser", "tests", "picture"]),
 					);
-					expect(events.at(-1)).toMatchObject({ event: "result", data: { ok: true } });
-					const proposal = events.at(-1)?.data.proposal as {
-						files: { path: string }[];
-						fixtures: { name: string }[];
-					};
-					expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
-					expect(proposal.fixtures.map((fixture) => fixture.name)).toEqual(["example"]);
+					expect(stages.find((event) => event.data.stage === "picture")?.data).toMatchObject({
+						ok: true,
+						picture: PNG,
+					});
+					expect(stages.find((event) => event.data.stage === "solve")?.data).toEqual({ ok: true, stage: "solve" });
+					expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
+					expect(JSON.stringify(events)).not.toContain("proposal");
+					expect(JSON.stringify(events)).not.toContain("diff");
+					expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+					expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+					expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
+					expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
 				} finally {
-					releaseTests();
-					releaseDrawing();
+					release();
 				}
 			},
 			{ model },
 		);
 	});
 
-	test("a retry sends the note and the rejected attempt, and stores only the picture", async () => {
+	test("extra feedback is not sent, and each stage is stored when it returns", async () => {
 		const users = new Map<string, string>();
 		let calls = 0;
 		const previousSource = `module Parse where\n${"p".repeat(5000)}\n`;
@@ -656,23 +611,6 @@ describe("workshop server", () => {
 			recorder().get,
 			async ({ base, store }) => {
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
-				expect(await post(base, "/api/scaffold", { year: 2025, day: 3, feedback: 1 })).toEqual({
-					status: 400,
-					body: { ok: false, message: "Feedback must be text." },
-				});
-				expect(await post(base, "/api/scaffold", { year: 2025, day: 3, feedback: "x".repeat(4001) })).toEqual({
-					status: 400,
-					body: { ok: false, message: "The feedback is too long." },
-				});
-				expect(
-					await post(base, "/api/scaffold", {
-						year: 2025,
-						day: 3,
-						previous: { files: [{ path: "Export.hs", source: "module Export where\n" }] },
-					}),
-				).toEqual({ status: 400, body: { ok: false, message: "The app writes Export.hs." } });
-				expect(calls).toBe(0);
-
 				const asked = await post(base, "/api/scaffold", {
 					year: 2025,
 					day: 3,
@@ -683,42 +621,49 @@ describe("workshop server", () => {
 						fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
 					},
 				});
-				expect(asked.status).toBe(200);
-				expect(asked.body.ok).toBe(true);
+				expect(asked).toEqual({ status: 200, body: { ok: true } });
 				expect(calls).toBe(4);
-				const retried = users.get("picture") ?? "";
-				expect(retried).toContain("What should change:\nUse the example.");
-				expect(retried).toContain(previousSource);
-				expect(retried).toContain("name: example");
-				expect(retried).toContain("The puzzle follows.\n\nstored-part-one");
-				expect(retried).not.toContain(PNG);
-				expect(users.get("stubs")).toBe(retried);
-				expect(users.get("tests")).toContain(previousSource);
-				expect(users.get("tests")).toContain("----- Solve.hs");
-				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
-				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+				for (const user of users.values()) {
+					expect(user).toBe("stored-part-one");
+					expect(user).not.toContain("previous attempt");
+					expect(user).not.toContain(previousSource);
+				}
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
 				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
 			},
 			{ model },
 		);
 	});
 
-	test("a stub failure skips the later scaffold chats", async () => {
+	test("a solve failure still lets the other chats finish", async () => {
 		const order: string[] = [];
 		const model: ModelComplete = async ({ system }) => {
 			order.push(stageOf(system));
-			throw new Error("The model took too long.");
+			if (stageOf(system) === "solve") throw new Error("The model took too long.");
+			return fullScaffold();
 		};
 		await withServer(
 			UNLOCK,
 			recorder().get,
 			async ({ base, store }) => {
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
-				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
-					status: 200,
-					body: { ok: false, message: "The model took too long." },
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
-				expect(order).toEqual(["stubs"]);
+				const events = parseSse(await response.text());
+				expect(new Set(order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
+				expect(events.find((event) => event.data.stage === "solve")?.data).toMatchObject({
+					ok: false,
+					message: "The model took too long.",
+				});
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
+				expect(store.scaffoldFile("2025/3", "Solve.hs")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
 			},
 			{ model },
 		);
@@ -743,23 +688,22 @@ describe("workshop server", () => {
 					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
 				const events = parseSse(await response.text());
-				expect(order[0]).toBe("stubs");
-				expect(order.at(-1)).toBe("picture");
-				expect(new Set(order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(new Set(order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
 				expect(events.find((event) => event.event === "stage" && event.data.stage === "tests")?.data).toMatchObject({
 					ok: false,
 					message: "The model took too long.",
 				});
-				expect(events.find((event) => event.event === "stage" && event.data.stage === "drawing")?.data.ok).toBe(true);
-				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data.ok).toBe(true);
-				const result = events.find((event) => event.event === "result");
-				expect(result?.data.ok).toBe(true);
-				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: unknown[]; picture: string };
-				expect(proposal.fixtures).toEqual([]);
-				expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
-				expect(proposal.picture).toBe(PNG);
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "parser")?.data.ok).toBe(true);
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data).toMatchObject({
+					ok: true,
+					picture: PNG,
+				});
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
 				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
-				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
 			},
 			{ model },
 		);
@@ -800,14 +744,14 @@ describe("workshop server", () => {
 		);
 	});
 
-	test("stopping the tests leaves the drawing and the picture running", async () => {
-		const seen = { base: "", tests: false, drawing: false, order: [] as string[] };
+	test("stopping the tests leaves the other chats running", async () => {
+		const seen = { base: "", tests: false, solve: false, order: [] as string[] };
 		const model: ModelComplete = async ({ system, signal }) => {
 			const stage = stageOf(system);
 			seen.order.push(stage);
 			signal?.addEventListener("abort", () => {
 				if (stage === "tests") seen.tests = true;
-				if (stage === "drawing") seen.drawing = true;
+				if (stage === "solve") seen.solve = true;
 			});
 			if (stage === "tests") await stoppedStage(signal, seen.base, "tests");
 			return fullScaffold();
@@ -824,33 +768,33 @@ describe("workshop server", () => {
 					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
 				const events = parseSse(await response.text());
-				expect(seen.order[0]).toBe("stubs");
-				expect(new Set(seen.order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(new Set(seen.order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
 				expect(seen.tests).toBe(true);
-				expect(seen.drawing).toBe(false);
+				expect(seen.solve).toBe(false);
 				expect(events.find((event) => event.event === "stage" && event.data.stage === "tests")?.data).toMatchObject({
 					ok: false,
 					message: "Stopped.",
 				});
-				expect(events.find((event) => event.event === "stage" && event.data.stage === "drawing")?.data.ok).toBe(true);
-				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data.ok).toBe(true);
-				const result = events.find((event) => event.event === "result");
-				expect(result?.data.ok).toBe(true);
-				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: unknown[] };
-				expect(proposal.fixtures).toEqual([]);
-				expect(proposal.files.map((file) => file.path)).toContain("Draw.js");
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "solve")?.data).toEqual({
+					ok: true,
+					stage: "solve",
+				});
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
 				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
 				expect(store.scaffoldFixtures("2025/3")).toEqual([]);
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
 			},
 			{ model },
 		);
 	});
 
-	test("stopping the stubs ends the scaffold before the later chats", async () => {
+	test("stopping solve leaves the other chats running", async () => {
 		const seen = { base: "", order: [] as string[] };
 		const model: ModelComplete = async ({ system, signal }) => {
-			seen.order.push(stageOf(system));
-			await stoppedStage(signal, seen.base, "stubs");
+			const stage = stageOf(system);
+			seen.order.push(stage);
+			if (stage === "solve") await stoppedStage(signal, seen.base, "solve");
 			return fullScaffold();
 		};
 		await withServer(
@@ -859,11 +803,21 @@ describe("workshop server", () => {
 			async ({ base, store }) => {
 				seen.base = base;
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
-				const asked = await post(base, "/api/scaffold", { year: 2025, day: 3 });
-				expect(asked).toEqual({ status: 200, body: { ok: false, message: "Stopped." } });
-				expect(seen.order).toEqual(["stubs"]);
-				expect(store.picture("2025/3")).toBeNull();
-				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
+				});
+				const events = parseSse(await response.text());
+				expect(new Set(seen.order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
+				expect(events.find((event) => event.data.stage === "solve")?.data).toMatchObject({
+					ok: false,
+					message: "Stopped.",
+				});
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
+				expect(store.scaffoldFile("2025/3", "Solve.hs")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.picture("2025/3")?.bytes[0]).toBe(0x89);
 			},
 			{ model },
 		);
@@ -889,19 +843,17 @@ describe("workshop server", () => {
 					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
 				const events = parseSse(await response.text());
-				expect(new Set(seen.order)).toEqual(new Set(["stubs", "tests", "drawing", "picture"]));
+				expect(new Set(seen.order)).toEqual(new Set(["solve", "parser", "tests", "picture"]));
 				expect(events.find((event) => event.event === "stage" && event.data.stage === "picture")?.data).toMatchObject({
 					ok: false,
 					message: "Stopped.",
 				});
-				const result = events.find((event) => event.event === "result");
-				expect(result?.data.ok).toBe(true);
-				const proposal = result?.data.proposal as { files: { path: string }[]; fixtures: { name: string }[]; picture: string | null };
-				expect(proposal.picture).toBeNull();
-				expect(proposal.files.map((file) => file.path).sort()).toEqual(["Draw.js", "Parse.hs", "Solve.hs"]);
-				expect(proposal.fixtures.map((fixture) => fixture.name)).toEqual(["example"]);
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
 				expect(store.picture("2025/3")).toBeNull();
-				expect(store.scaffoldFile("2025/3", "Parse.hs")).toBeNull();
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+				expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 0");
+				expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
+				expect(store.scaffoldFile("2025/3", "Draw.js")).toBeNull();
 			},
 			{ model },
 		);
@@ -910,6 +862,14 @@ describe("workshop server", () => {
 	test("stopping a stage that is not running does nothing", async () => {
 		await withServer(UNLOCK, recorder().get, async ({ base }) => {
 			expect(await post(base, "/api/scaffold/stop", { year: 2025, day: 3, stage: "export" })).toEqual({
+				status: 400,
+				body: { ok: false, message: "That stage cannot be stopped." },
+			});
+			expect(await post(base, "/api/scaffold/stop", { year: 2025, day: 3, stage: "stubs" })).toEqual({
+				status: 400,
+				body: { ok: false, message: "That stage cannot be stopped." },
+			});
+			expect(await post(base, "/api/scaffold/stop", { year: 2025, day: 3, stage: "drawing" })).toEqual({
 				status: 400,
 				body: { ok: false, message: "That stage cannot be stopped." },
 			});
@@ -930,10 +890,17 @@ describe("workshop server", () => {
 			recorder().get,
 			async ({ base, store }) => {
 				store.putPage({ year: 2025, day: 3, part: 1, text: "stored page", fetchedAt: UNLOCK });
-				expect(await post(base, "/api/scaffold", { year: 2025, day: 3 })).toEqual({
-					status: 200,
-					body: { ok: false, message: "The model sent no response before the connection gave up." },
+				const response = await fetch(`${base}/api/scaffold`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ year: 2025, day: 3 }),
 				});
+				const events = parseSse(await response.text());
+				expect(events.find((event) => event.event === "stage" && event.data.stage === "solve")?.data).toMatchObject({
+					ok: false,
+					message: "The model sent no response before the connection gave up.",
+				});
+				expect(events.at(-1)).toEqual({ event: "result", data: { ok: true } });
 			},
 			{ model },
 		);
@@ -1035,60 +1002,44 @@ describe("workshop server", () => {
 		);
 	});
 
-	test("an accepted stub module is what the day page edits", async () => {
+	test("the day page edits the stored solve module", async () => {
 		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
 			store.putPage({ year: 2025, day: 3, part: 1, text: "page", fetchedAt: UNLOCK });
-			expect(
-				await post(base, "/api/scaffold/accept", {
-					year: 2025,
-					day: 3,
-					proposal: {
-						files: [
-							{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-							{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\npart2 _ = 1\n" },
-						],
-						fixtures: [],
-						picture: null,
-					},
-				}),
-			).toEqual({ status: 200, body: { ok: true } });
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Parse.hs",
+				role: "generated",
+				source: "module Parse where\nparse = Input\n",
+			});
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Solve.hs",
+				role: "human",
+				source: "module Solve where\npart1 _ = 0\npart2 _ = 1\n",
+			});
 			const day = await get(base, "/api/day?year=2025&day=3");
-			const scaffold = day.scaffold as { parser: string; solve: string; drawing: string | null; parts: { part: number }[] };
+			const scaffold = day.scaffold as { parser: string; solve: string; parts: { part: number }[] };
 			expect(scaffold.parser).toContain("parse = Input");
 			expect(scaffold.solve).toContain("part2 _ = 1");
 			expect(scaffold.parts.map((part) => part.part)).toEqual([1, 2]);
-			expect(scaffold.drawing).toBeNull();
-
-			expect(
-				await post(base, "/api/scaffold/accept", {
-					year: 2025,
-					day: 3,
-					proposal: {
-						files: [
-							{
-								path: "Draw.js",
-								source: "import { mountGrid } from \"/grid.js\";\nexport function mount(root, { sample }) {\n  return mountGrid(root, { frames: sample.frames });\n}\n",
-							},
-						],
-						fixtures: [],
-						picture: null,
-					},
-				}),
-			).toEqual({ status: 200, body: { ok: true } });
-			const drawn = await get(base, "/api/day?year=2025&day=3");
-			expect((drawn.scaffold as { drawing: string }).drawing).toContain("sample.frames");
+			expect(scaffold).not.toHaveProperty("drawing");
+			expect((await post(base, "/api/scaffold/accept", { year: 2025, day: 3 })).status).toBe(404);
 
 			expect(
 				await post(base, "/api/scaffold/solve", {
 					year: 2025,
 					day: 3,
-					source: "module Solve where\nanswer _ = 4\n",
+					source: "module Solve where\npart1 _ = 4\n",
 				}),
 			).toEqual({ status: 200, body: { ok: true } });
-			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("answer _ = 4");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({
+				source: "module Solve where\npart1 _ = 4\n",
+				edited: true,
+			});
 			const exported = store.scaffoldFile("2025/3", "Export.hs")?.source ?? "";
-			expect(exported).toContain('foreign export ccall "answer"');
+			expect(exported).toContain('foreign export ccall "part1"');
 			expect(exported).not.toContain('foreign export ccall "part2"');
+			expect(exported).not.toContain('foreign export ccall "answer"');
 		});
 	});
 
@@ -1151,7 +1102,7 @@ describe("workshop server", () => {
 		});
 	});
 
-	test("a later scaffold shows the stored Solve.hs to the stubs chat only", async () => {
+	test("an edited Solve.hs is left alone and is not sent to the chats", async () => {
 		const users = new Map<string, string>();
 		const model: ModelComplete = async ({ system, user }) => {
 			users.set(stageOf(system), user);
@@ -1169,13 +1120,15 @@ describe("workshop server", () => {
 				scope: "2025/3",
 				path: "Solve.hs",
 				role: "human",
-				source: "module Solve where\nanswer _ = 4\n",
+				source: "module Solve where\npart1 _ = 4\n",
+				edited: true,
 			});
-			expect((await post(base, "/api/scaffold", { year: 2025, day: 3 })).body.ok).toBe(true);
-			expect(users.get("stubs")).toContain("answer _ = 4");
-			expect(users.get("stubs")).toContain("The day already has these files.");
+			expect((await post(base, "/api/scaffold", { year: 2025, day: 3 })).body).toEqual({ ok: true });
+			expect(users.has("solve")).toBe(false);
+			expect(users.get("parser")).toBe("stored-part-one");
 			expect(users.get("picture")).toBe("stored-part-one");
-			expect(users.get("picture")).not.toContain("answer _ = 4");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toContain("part1 _ = 4");
+			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(true);
 		}, { model });
 	});
 });
@@ -1292,7 +1245,7 @@ async function stoppedStage(signal: AbortSignal | undefined, base: string, stage
 }
 
 function stageOf(system: string): string {
-	const match = /Stage: (stubs|tests|drawing|picture)/.exec(system);
+	const match = /Stage: (solve|parser|tests|picture)/.exec(system);
 	if (!match?.[1]) throw new Error("The scaffold prompt has no stage.");
 	return match[1];
 }
@@ -1301,7 +1254,7 @@ function fullScaffold(): string {
 	return JSON.stringify({
 		files: [
 			{ path: "Parse.hs", source: "module Parse where\nparse = Input\n" },
-			{ path: "Solve.hs", source: "module Solve where\nanswer _ = 0\n" },
+			{ path: "Solve.hs", source: "module Solve where\npart1 _ = 0\n" },
 			{ path: "Draw.js", source: "export function mount() {}\n" },
 		],
 		fixtures: [{ part: 1, name: "example", input: "1\n", expected: "0" }],
