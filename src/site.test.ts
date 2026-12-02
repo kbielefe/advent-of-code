@@ -15,7 +15,7 @@ const day = {
 describe("static day page", () => {
   test("shows the title, the puzzle link, both parts, the picture, and the source", () => {
     const page = fakeDocument();
-    render(page, { days: [day, { ...day, year: 2026, day: 1, title: "Later", picture: null }] });
+    render(page, { days: [day, { ...day, year: 2026, day: 1, title: "Later", picture: null }] }, { year: 2025, day: 3 });
     expect(page.getElementById("title")?.textContent).toBe("December 3");
     expect(page.getElementById("year-label")?.textContent).toBe("2025");
     expect(page.getElementById("prev")?.disabled).toBe(true);
@@ -47,6 +47,20 @@ describe("static day page", () => {
     expect(shell).not.toContain('href="/app.css"');
     expect(shell).toContain('class="repo-link" href="https://github.com/kbielefe/advent-of-code"');
     expect(shell).toContain("GitHub");
+  });
+
+  test("the index opens the newest published day", () => {
+    const page = fakeDocument();
+    const later = { ...day, year: 2026, day: 2, title: "Later", picture: null };
+    render(page, { days: [day, later] });
+    expect(page.getElementById("title")?.textContent).toBe("December 2");
+    expect(page.getElementById("year-label")?.textContent).toBe("2026");
+    expect(page.getElementById("prev")?.disabled).toBe(false);
+    expect(page.getElementById("next")?.disabled).toBe(true);
+    expect(shown(page, "puzzle-title")?.textContent).toBe("Later");
+    render(page, { days: [day, later] }, { year: 2025, day: 3 });
+    expect(page.getElementById("title")?.textContent).toBe("December 3");
+    expect(page.getElementById("next")?.disabled).toBe(false);
   });
 
   test("a cleared part disables Run, a failed part has no answer, and the picture opens", () => {

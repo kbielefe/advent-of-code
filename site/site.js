@@ -371,10 +371,11 @@ function currentDay(catalog, view) {
 	return index < 0 ? null : days[index];
 }
 
+/** The catalog is oldest first. A visit with no matching day opens the newest one. */
 function currentIndex(days, view) {
 	if (days.length === 0) return -1;
 	const found = days.findIndex((day) => day.year === Number(view.year) && day.day === Number(view.day));
-	return found >= 0 ? found : 0;
+	return found >= 0 ? found : days.length - 1;
 }
 
 function viewFromLocation(catalog, location) {
