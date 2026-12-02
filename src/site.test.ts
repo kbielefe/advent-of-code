@@ -42,8 +42,11 @@ describe("static day page", () => {
     expect(prose).not.toContain("Count the");
     expect(prose).not.toContain("<article");
     expect(prose).not.toContain("Puzzle on adventofcode.com");
-    expect(readFileSync(new URL("../site/index.html", import.meta.url), "utf8")).toContain('href="./app.css"');
-    expect(readFileSync(new URL("../site/index.html", import.meta.url), "utf8")).not.toContain('href="/app.css"');
+    const shell = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+    expect(shell).toContain('href="./app.css"');
+    expect(shell).not.toContain('href="/app.css"');
+    expect(shell).toContain('class="repo-link" href="https://github.com/kbielefe/advent-of-code"');
+    expect(shell).toContain("GitHub");
   });
 
   test("a cleared part disables Run, a failed part has no answer, and the picture opens", () => {

@@ -1,3 +1,34 @@
+.repo-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	flex-shrink: 0;
+	color: var(--color-christmas-snow);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	line-height: 1.2;
+	text-decoration: none;
+	text-underline-offset: 0.2em;
+}
+
+.repo-link i {
+	color: var(--color-christmas-gold);
+	font-size: 1.15em;
+}
+
+.repo-link:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--color-christmas-gold);
+	text-decoration-thickness: 2px;
+}
+
+.repo-link:focus-visible {
+	outline: 2px solid var(--color-christmas-gold);
+	outline-offset: 3px;
+	border-radius: 0.2rem;
+}
+
 a.puzzle-title {
 	display: block;
 	width: fit-content;
