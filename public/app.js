@@ -646,7 +646,8 @@ function dayPage(doc, state, session, scaffold, running) {
 	}
 
 	const part = selectedPart(scaffold, session);
-	rail.append(partTabs(doc, scaffold, part, running));
+	const view = session.view === "cases" ? "cases" : "code";
+	rail.append(railMenu(doc, scaffold, part, view, running));
 	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
@@ -654,15 +655,14 @@ function dayPage(doc, state, session, scaffold, running) {
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
 	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
 	rail.append(actions);
-	if (heading) work.append(heading);
-	work.append(solveCard(doc, scaffold, session, part));
-	if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
-	const cases = doc.createElement("div");
-	cases.id = "day-cases";
-	cases.className = "day-cases";
-	cases.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
-	columns.className = "day-columns has-cases";
-	columns.append(rail, work, cases);
+	if (view === "cases") {
+		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
+	} else {
+		if (heading) work.append(heading);
+		work.append(solveCard(doc, scaffold, session, part));
+		if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
+	}
+	columns.append(rail, work);
 	return columns;
 }
 
@@ -744,6 +744,20 @@ function solveText(scaffold, session) {
 	return storedSolve(scaffold);
 }
 
+function showRun(doc, scaffold, session) {
+	const running = session.running === true;
+	const source = solveText(scaffold, session);
+	const run = doc.getElementById("run");
+	if (!run) return null;
+	run.hidden = false;
+	run.disabled = running || parserSource(scaffold) === "" || source === "";
+	run.textContent = running ? "Compiling" : "Compile and run";
+	run.className = running ? "action is-working" : "action";
+	if (running) run.setAttribute?.("aria-busy", "true");
+	else run.removeAttribute?.("aria-busy");
+	return run;
+}
+
 function solveCard(doc, scaffold, session, part) {
 	const running = session.running === true;
 	const source = solveText(scaffold, session);
@@ -755,16 +769,8 @@ function solveCard(doc, scaffold, session, part) {
 	const stubHeading = doc.createElement("h2");
 	stubHeading.textContent = "Solve.hs";
 	head.append(stubHeading);
-	const run = doc.getElementById("run");
-	if (run) {
-		run.hidden = false;
-		run.disabled = running || parserSource(scaffold) === "" || source === "";
-		run.textContent = running ? "Compiling" : "Compile and run";
-		run.className = running ? "action is-working" : "action";
-		if (running) run.setAttribute?.("aria-busy", "true");
-		else run.removeAttribute?.("aria-busy");
-		head.append(run);
-	}
+	const run = showRun(doc, scaffold, session);
+	if (run) head.append(run);
 	if (result?.reason === "compile") {
 		const note = doc.createElement("p");
 		note.id = "compile-notice";
@@ -816,7 +822,7 @@ function casePane(doc, scaffold, session, part, officialInput, state) {
 	const result = session.results?.[part] ?? null;
 	const fixtures = (scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 	const picked = caseSelection(session.picked?.[part], fixtures, officialInput != null);
-	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part);
+	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part, scaffold);
 }
 
 function parserSource(scaffold) {
@@ -890,27 +896,24 @@ export function casesToRun(fixtures, saved, hasInput) {
 	return list.filter((fixture) => !isCallFixture(fixture) && picked.fixtures[fixture.name] === true);
 }
 
-function partTab(doc, part, selected, scaffolded, running) {
-	const button = doc.createElement("button");
-	button.type = "button";
-	button.id = `tab-${part}`;
-	button.dataset.partTab = String(part);
-	button.textContent = `Part ${part}`;
-	button.disabled = running || !scaffolded;
-	button.setAttribute?.("role", "radio");
-	button.setAttribute?.("aria-checked", selected ? "true" : "false");
-	button.setAttribute?.("aria-controls", "day-cases");
-	button.tabIndex = selected ? 0 : -1;
-	if (!scaffolded) button.setAttribute?.("aria-disabled", "true");
-	return button;
-}
-
-function testCases(doc, fixtures, officialInput, result, picked, running, state, session, part) {
+function testCases(doc, fixtures, officialInput, result, picked, running, state, session, part, scaffold) {
 	const section = doc.createElement("section");
 	section.className = "test-cases";
+	const head = doc.createElement("div");
+	head.className = "cases-head";
 	const heading = doc.createElement("h2");
 	heading.textContent = `Part ${part} test cases`;
-	section.append(heading);
+	head.append(heading);
+	const run = showRun(doc, scaffold, session);
+	if (run) head.append(run);
+	if (result?.reason === "compile") {
+		const note = doc.createElement("p");
+		note.id = "compile-notice";
+		note.className = "compile-notice";
+		note.textContent = "The compile failed.";
+		head.append(note);
+	}
+	section.append(head);
 	const hasInput = officialInput != null;
 	const runnable = fixtures.filter((fixture) => !isCallFixture(fixture));
 	const flags = runnable.map((fixture) => picked.fixtures[fixture.name] === true);
@@ -1147,17 +1150,61 @@ function selectedPart(scaffold, session) {
 	return listed[0]?.part ?? 1;
 }
 
-function partTabs(doc, scaffold, part, running) {
+function railMenu(doc, scaffold, part, view, running) {
+	const menu = doc.createElement("div");
+	menu.className = "rail-menu";
+	menu.append(partChoices(doc, scaffold, part, running), viewTabs(doc, view, running));
+	return menu;
+}
+
+function partChoices(doc, scaffold, part, running) {
 	const parts = new Set((scaffold?.parts ?? []).map((item) => item.part));
-	const tabs = doc.createElement("div");
-	tabs.className = "part-tabs";
-	tabs.setAttribute?.("role", "radiogroup");
-	tabs.setAttribute?.("aria-label", "Part");
-	tabs.append(
-		partTab(doc, 1, part === 1, parts.size === 0 || parts.has(1), running),
-		partTab(doc, 2, part === 2, parts.has(2), running),
+	const field = doc.createElement("fieldset");
+	field.className = "part-choice";
+	field.setAttribute?.("aria-label", "Part");
+	field.append(
+		partChoice(doc, 1, part === 1, parts.size === 0 || parts.has(1), running),
+		partChoice(doc, 2, part === 2, parts.has(2), running),
 	);
+	return field;
+}
+
+function partChoice(doc, part, selected, scaffolded, running) {
+	const label = doc.createElement("label");
+	label.htmlFor = `part-${part}`;
+	const input = doc.createElement("input");
+	input.type = "radio";
+	input.name = "part";
+	input.id = `part-${part}`;
+	input.value = String(part);
+	input.checked = selected;
+	input.disabled = running || !scaffolded;
+	const text = doc.createElement("span");
+	text.textContent = `Part ${part}`;
+	label.append(input, text);
+	return label;
+}
+
+function viewTabs(doc, view, running) {
+	const tabs = doc.createElement("div");
+	tabs.className = "view-tabs";
+	tabs.setAttribute?.("role", "tablist");
+	tabs.setAttribute?.("aria-label", "Editor");
+	tabs.append(viewTab(doc, "code", "Code", view !== "cases", running), viewTab(doc, "test", "Test", view === "cases", running));
 	return tabs;
+}
+
+function viewTab(doc, view, label, selected, running) {
+	const button = doc.createElement("button");
+	button.type = "button";
+	button.id = view === "code" ? "tab-code" : "tab-test";
+	button.dataset.view = view;
+	button.textContent = label;
+	button.disabled = running;
+	button.setAttribute?.("role", "tab");
+	button.setAttribute?.("aria-selected", selected ? "true" : "false");
+	button.tabIndex = selected ? 0 : -1;
+	return button;
 }
 
 function parkRun(doc) {
@@ -1228,21 +1275,14 @@ function boot(doc) {
 	});
 
 	doc.getElementById("panel").addEventListener("keydown", (event) => {
-		const tab = event.target.closest?.("[data-part-tab]");
+		const tab = event.target.closest?.("[data-view]");
 		if (!tab || bench.running) return;
 		const dir = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
 		if (dir === 0) return;
-		const enabled = [1, 2].filter((part) => {
-			const button = doc.getElementById(`tab-${part}`);
-			return button && button.disabled !== true;
-		});
-		const index = enabled.indexOf(bench.part);
-		const next = enabled[(index + dir + enabled.length) % enabled.length];
-		if (next === undefined || next === bench.part) return;
 		event.preventDefault();
-		bench.part = next;
+		bench.view = tab.dataset.view === "code" ? "cases" : "part";
 		render(doc, state, session());
-		doc.getElementById(`tab-${next}`)?.focus?.();
+		doc.getElementById(bench.view === "cases" ? "tab-test" : "tab-code")?.focus?.();
 	});
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
@@ -1300,15 +1340,15 @@ function boot(doc) {
 			void removeScratchInput();
 			return;
 		}
-		const tab = event.target.closest?.("[data-part-tab]");
-		if (tab) {
-			if (tab.disabled || bench.running) return;
-			const next = Number(tab.dataset.partTab);
-			if (next !== bench.part) {
-				bench.part = next;
+		const viewTab = event.target.closest?.("[data-view]");
+		if (viewTab) {
+			if (viewTab.disabled || bench.running) return;
+			const next = viewTab.dataset.view === "test" ? "cases" : "part";
+			if (bench.view !== next) {
+				bench.view = next;
 				render(doc, state, session());
 			}
-			doc.getElementById(`tab-${bench.part}`)?.focus?.();
+			doc.getElementById(bench.view === "cases" ? "tab-test" : "tab-code")?.focus?.();
 			return;
 		}
 		const button = event.target.closest?.("[data-target]");
@@ -1322,6 +1362,17 @@ function boot(doc) {
 
 	doc.getElementById("panel").addEventListener("change", (event) => {
 		const input = event.target;
+		if (input?.name === "part") {
+			if (input.disabled || bench.running) return;
+			const next = Number(input.value);
+			if (next !== 1 && next !== 2) return;
+			if (next !== bench.part) {
+				bench.part = next;
+				render(doc, state, session());
+			}
+			doc.getElementById(`part-${bench.part}`)?.focus?.();
+			return;
+		}
 		if (!input?.dataset || bench.running || !state?.scaffold) return;
 		const part = bench.part;
 		const fixtures = (state.scaffold.fixtures ?? []).filter((item) => item.part === part);

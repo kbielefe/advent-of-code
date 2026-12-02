@@ -623,11 +623,14 @@ describe("workshop page", () => {
 		expect(stub?.tag).toBe("textarea");
 		expect(stub?.value).toContain("part1 _ = 0");
 		expect(stub?.readOnly).toBe(false);
-		expect(find(page, "tab-2")?.disabled).toBe(true);
-		expect(find(page, "tab-1")?.disabled).toBe(false);
-		expect(find(page, "tab-1")?.getAttribute("aria-checked")).toBe("true");
-		expect(find(page, "tab-cases")).toBeUndefined();
-		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "part-1")?.disabled).toBe(false);
+		expect(find(page, "part-1")?.checked).toBe(true);
+		expect(find(page, "tab-code")?.textContent).toBe("Code");
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-test")?.textContent).toBe("Test");
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
+		expect(fixtures(page)).toEqual([]);
 
 		const parser = find(page, "parser");
 		const strip = walk(page.getElementById("panel")).find((node) => node.className === "parser-strip");
@@ -668,8 +671,7 @@ describe("workshop page", () => {
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "description")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
-		expect(find(page, "official-input")?.textContent).toBe("1\n2\n3\n");
-		expect(walk(page.getElementById("panel")).find((node) => node.className === "case-input")?.open).toBeFalsy();
+		expect(find(page, "official-input")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(false);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(find(page, "picture-redo")?.className).toBe("rail-item");
@@ -683,13 +685,189 @@ describe("workshop page", () => {
 		expect(find(page, "part2-scaffold")?.textContent).toBe("Adding part 2");
 		expect(find(page, "part2-scaffold")?.disabled).toBe(true);
 		render(page, day, { part: 2 });
-		expect(find(page, "tab-2")?.getAttribute("aria-checked")).toBe("true");
-		expect(find(page, "tab-1")?.getAttribute("aria-checked")).toBe("false");
-		expect(fixtures(page)).toEqual(["later"]);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 2 test cases")).toBe(true);
+		expect(find(page, "part-2")?.checked).toBe(true);
+		expect(find(page, "part-1")?.checked).toBe(false);
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(fixtures(page)).toEqual([]);
 		expect(find(page, "stub")?.tag).toBe("textarea");
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
-		expect(walk(page.getElementById("panel")).some((node) => node.className === "day-cases")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.className === "day-cases")).toBe(false);
+		render(page, day, { part: 2, view: "cases" });
+		expect(find(page, "part-2")?.checked).toBe(true);
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(fixtures(page)).toEqual(["later"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 2 test cases")).toBe(true);
+		expect(find(page, "stub")).toBeUndefined();
+	});
+
+	test("before a scaffold the part radios and the code and test tabs stay off the page", () => {
+		const page = fakeDocument();
+		render(page, { ...unlocked, locked: true, canDownloadPart1: false, canDownloadInput: false });
+		expect(find(page, "part-1")).toBeUndefined();
+		expect(find(page, "tab-code")).toBeUndefined();
+		expect(page.getElementById("run")?.hidden).toBe(true);
+
+		render(page, unlocked);
+		expect(targets(page)).toEqual(["part1"]);
+		expect(find(page, "part-1")).toBeUndefined();
+		expect(find(page, "tab-test")).toBeUndefined();
+		expect(find(page, "scaffold-day")).toBeUndefined();
+		expect(find(page, "hoogle")).toBeUndefined();
+		expect(find(page, "no-scaffold")?.textContent).toContain("no scaffold");
+		expect(fixtures(page)).toEqual([]);
+
+		render(page, {
+			...unlocked,
+			part1: "stored page",
+			part1Html: `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2><p>Count.</p></article>`,
+			canDownloadPart1: false,
+			canDownloadPart2: true,
+		});
+		expect(targets(page)).toEqual(["part1", "page:2"]);
+		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold this day");
+		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
+		expect(find(page, "part-2")).toBeUndefined();
+		expect(find(page, "tab-code")).toBeUndefined();
+
+		render(
+			page,
+			{ ...unlocked, part1: "stored page", canDownloadPart1: false, canDownloadInput: false, canDownloadPart2: true },
+			{ view: "cases", part: 2 },
+		);
+		expect(targets(page)).toEqual(["page:2"]);
+		expect(find(page, "part-1")).toBeUndefined();
+		expect(find(page, "tab-test")).toBeUndefined();
+		expect(find(page, "stub")).toBeUndefined();
+		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "no-scaffold")).toBeDefined();
+	});
+
+	test("a part 1 scaffold keeps part 2 off and shows only part 1 cases", () => {
+		const page = fakeDocument();
+		const day = {
+			...unlocked,
+			part1: "stored page",
+			part1Html: `<article class="day-desc"><h2>--- Day 3: Widgets ---</h2></article>`,
+			input: "1\n",
+			canDownloadPart1: false,
+			canDownloadInput: false,
+			canDownloadPart2: true,
+			scaffold,
+		};
+		render(page, day, { part: 2, view: "cases" });
+		expect(find(page, "part-1")?.checked).toBe(true);
+		expect(find(page, "part-1")?.disabled).toBe(false);
+		expect(find(page, "part-2")?.checked).toBe(false);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(targets(page)).toEqual(["page:2"]);
+		expect(find(page, "part2-scaffold")).toBeUndefined();
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "later")).toBe(false);
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "official-input")?.textContent).toBe("1\n");
+		expect(page.getElementById("run")?.hidden).toBe(false);
+
+		render(page, day);
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "stub")?.tag).toBe("textarea");
+		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
+		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+	});
+
+	test("a downloaded part 2 page can be added without enabling the part 2 radio", () => {
+		const page = fakeDocument();
+		const day = {
+			...unlocked,
+			part1: "stored page",
+			part2: "stored part 2",
+			input: "1\n",
+			canDownloadPart1: false,
+			canDownloadInput: false,
+			canDownloadPart2: false,
+			canAddPart2: true,
+			scaffold,
+		};
+		render(page, day, { view: "cases", part: 2 });
+		expect(targets(page)).toEqual([]);
+		expect(find(page, "part2-scaffold")?.textContent).toBe("Add part 2");
+		expect(find(page, "part2-scaffold")?.disabled).toBe(false);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "part-1")?.checked).toBe(true);
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(find(page, "tab-code")?.disabled).toBe(false);
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+
+		render(page, day, { view: "cases", scaffolding: true });
+		expect(find(page, "part2-scaffold")?.textContent).toBe("Adding part 2");
+		expect(find(page, "part2-scaffold")?.disabled).toBe(true);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "tab-test")?.disabled).toBe(false);
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+	});
+
+	test("part 2 cases appear only after that part is scaffolded, and a missing input is not run", () => {
+		const page = fakeDocument();
+		const both = {
+			...scaffold,
+			solve: "module Solve where\npart1 _ = 0\npart2 _ = 1\n",
+			parts: [
+				{ part: 1 as const, stub: "module Solve where\npart1 _ = 0\n" },
+				{ part: 2 as const, stub: "module Solve where\npart2 _ = 1\n" },
+			],
+		};
+		const day = {
+			...unlocked,
+			part1: "stored page",
+			part2: "stored part 2",
+			input: null,
+			canDownloadPart1: false,
+			canDownloadInput: true,
+			canDownloadPart2: false,
+			scaffold: both,
+		};
+		render(page, day, { part: 2, view: "cases" });
+		expect(find(page, "part-2")?.checked).toBe(true);
+		expect(find(page, "part-2")?.disabled).toBe(false);
+		expect(find(page, "part-1")?.checked).toBe(false);
+		expect(fixtures(page)).toEqual(["later"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "small")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 2 test cases")).toBe(true);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "The official input is not downloaded yet.")).toBe(true);
+		const official = walk(page.getElementById("panel")).find((node) => node.dataset.case === "official");
+		expect(official?.disabled).toBe(true);
+		expect(official?.checked).toBe(false);
+		expect(targets(page)).toEqual(["part1"]);
+		expect(find(page, "part2-scaffold")).toBeUndefined();
+
+		render(page, { ...day, input: "9\n", canDownloadInput: false }, { part: 2 });
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "part-2")?.checked).toBe(true);
+		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "stub")?.value).toContain("part2 _ = 1");
+
+		render(
+			page,
+			{
+				...day,
+				input: "9\n",
+				canDownloadInput: false,
+				scaffold: {
+					...both,
+					parts: [{ part: 2 as const, stub: "part2 _ = 0\n" }],
+					fixtures: [{ part: 2 as const, name: "later", input: "2", expected: "2" }],
+				},
+			},
+			{ part: 1, view: "cases" },
+		);
+		expect(find(page, "part-1")?.disabled).toBe(true);
+		expect(find(page, "part-1")?.checked).toBe(false);
+		expect(find(page, "part-2")?.checked).toBe(true);
+		expect(fixtures(page)).toEqual(["later"]);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 2 test cases")).toBe(true);
 	});
 
 	test("a run locks the bench, a compile error takes the fixture pane, and a pass shows Copy", () => {
@@ -699,8 +877,10 @@ describe("workshop page", () => {
 		expect(page.getElementById("next")?.disabled).toBe(true);
 		expect(page.getElementById("run")?.disabled).toBe(true);
 		expect(find(page, "stub")?.readOnly).toBe(true);
-		expect(find(page, "tab-1")?.disabled).toBe(true);
-		expect(find(page, "tab-2")?.disabled).toBe(true);
+		expect(find(page, "part-1")?.disabled).toBe(true);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "tab-code")?.disabled).toBe(true);
+		expect(find(page, "tab-test")?.disabled).toBe(true);
 
 		render(page, { ...unlocked, scaffold }, {
 			part: 1,
@@ -833,17 +1013,20 @@ describe("workshop page", () => {
 		render(page, day);
 		const panel = page.getElementById("panel");
 		expect(page.getElementById("title")?.textContent).toBe("December 3");
-		const columns = walk(panel).find((node) => node.className.split(/\s+/).includes("day-columns"));
-		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work", "day-cases"]);
-		expect(columns?.className).toBe("day-columns has-cases");
+		const columns = walk(panel).find((node) => node.className === "day-columns");
+		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
 		const rail = columns?.children[0];
 		const work = columns?.children[1];
-		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "part-tabs", "hoogle-search", "rail-actions"]);
-		expect(rail?.children[1]?.getAttribute("role")).toBe("radiogroup");
-		expect(rail?.children[1]?.children.map((node) => node.textContent)).toEqual(["Part 1", "Part 2"]);
-		expect(find(page, "tab-1")?.getAttribute("aria-checked")).toBe("true");
-		expect(find(page, "tab-2")?.getAttribute("aria-checked")).toBe("false");
-		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "rail-menu", "hoogle-search", "rail-actions"]);
+		expect(rail?.children[1]?.children.map((node) => node.className)).toEqual(["part-choice", "view-tabs"]);
+		expect(walk(rail?.children[1]?.children[0] ?? null).flatMap((node) => (node.textContent ? [node.textContent] : []))).toEqual(["Part 1", "Part 2"]);
+		expect(rail?.children[1]?.children[1]?.children.map((node) => node.textContent)).toEqual(["Code", "Test"]);
+		expect(find(page, "part-1")?.checked).toBe(true);
+		expect(find(page, "part-2")?.checked).toBe(false);
+		expect(find(page, "part-2")?.disabled).toBe(true);
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
+		expect(fixtures(page)).toEqual([]);
 		const hoogle = rail?.children[2] as Node & { action: string; method: string; target: string; rel: string };
 		expect(hoogle?.action).toBe("https://hoogle.haskell.org/");
 		expect(hoogle?.method).toBe("get");
@@ -871,14 +1054,15 @@ describe("workshop page", () => {
 		expect(find(page, "run-output")?.open).toBeFalsy();
 		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(false);
 		expect(find(page, "tab-drawing")).toBeUndefined();
-		expect(find(page, "tab-cases")).toBeUndefined();
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(true);
-		expect(find(page, "stub")?.tag).toBe("textarea");
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(false);
 
 		render(page, day, { view: "cases" });
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(true);
-		expect(find(page, "stub")?.tag).toBe("textarea");
-		expect(find(page, "tab-1")?.getAttribute("aria-checked")).toBe("true");
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "part-1")?.checked).toBe(true);
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(page.getElementById("run")?.hidden).toBe(false);
 		const boxes = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
 		expect(boxes.map((node) => [node.dataset.case, node.checked])).toEqual([
 			["small", true],
