@@ -33,6 +33,7 @@ describe("scaffold prompt", () => {
 		expect(solve).not.toContain("Stage: parser");
 		expect(solve).not.toContain("Stage: tests");
 		expect(solve).not.toContain("Stage: picture");
+		expect(solve).not.toContain("Stage: part2");
 
 		const parser = stagePrompt("parser");
 		expect(parser).toContain("Stage: parser");
@@ -69,6 +70,7 @@ describe("scaffold prompt", () => {
 		expect(picture).toContain("Open with the subject");
 		expect(picture).toContain("quote that short text or those numbers in the prompt");
 		expect(picture).not.toContain("Stage: solve");
+		expect(picture).not.toContain("Stage: part2");
 		expect(picture).not.toContain("base64");
 		expect(picture).not.toContain("mountGrid");
 		expect(() => stagePrompt("drawing" as "solve")).toThrow(/no drawing stage/);

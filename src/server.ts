@@ -9,9 +9,11 @@ import { adjacent, defaultDay, isEventDay } from "./events";
 import {
   puzzleText,
   saveSolve,
+  scaffoldPart2,
   scaffoldPicture,
   scaffoldStages,
   solveParts,
+  writePart2Stage,
   writeScaffoldStage,
   type ScaffoldStage,
 } from "./scaffold-accept";
@@ -71,6 +73,8 @@ export type DayState = {
   canDownloadPart1: boolean;
   canDownloadPart2: boolean;
   canDownloadInput: boolean;
+  /** Part 2 is stored, and Solve.hs still needs a part2 binding or part 2 fixtures. */
+  canAddPart2: boolean;
   prev: { year: number; day: number } | null;
   next: { year: number; day: number } | null;
   throttle: { remainingMs: number; retryAt: string; timeLeft: string } | null;
@@ -240,6 +244,11 @@ async function handle(
     await servePicture(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey);
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/part2") {
+    const body = await readJson(req);
+    await servePart2(res, store, bodyDay(body), now(), model, modelFromKey, liveStops);
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/scaffold/stop") {
     const body = await readJson(req);
     const when = bodyDay(body);
@@ -353,6 +362,11 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
   const part2 = store.page(when.year, when.day, 2)?.text ?? null;
   const input = store.inputs(when.year, when.day).find((row) => row.kind === "official")?.body ?? null;
   const picture = store.picture(scaffoldScope(when.year, when.day));
+  const scaffold = scaffoldView(store, when.year, when.day);
+  const solveSource = scaffold?.solve ?? "";
+  const listed = solveSource.trim() === "" ? [] : solveParts(solveSource);
+  const part2Article = part2 === null ? null : partArticle(part2, 2);
+  const hasPart2Fixture = scaffold?.fixtures.some((fixture) => fixture.part === 2) ?? false;
   return {
     year: when.year,
     day: when.day,
@@ -367,10 +381,11 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     scratches: listScratches(store, when.year, when.day),
     guesses: [...store.guesses(when.year, when.day, 1), ...store.guesses(when.year, when.day, 2)],
     picture: picture ? picture.bytes.toString("base64") : null,
-    scaffold: scaffoldView(store, when.year, when.day),
+    scaffold,
     canDownloadPart1: !locked && part1 === null,
     canDownloadPart2: !locked && part1 !== null && part2 === null,
     canDownloadInput: !locked && input === null,
+    canAddPart2: !locked && part2Article !== null && listed.includes(1) && (!listed.includes(2) || !hasPart2Fixture),
     prev: adjacent(when.year, when.day, -1),
     next: adjacent(when.year, when.day, 1),
     throttle: nextRequestWait(store.retryAt(), now),
@@ -507,6 +522,108 @@ async function serveScaffold(
       finish("stored");
       span.setAttribute("scaffold.file_count", finished.proposal.files.length);
       span.setAttribute("scaffold.fixture_count", finished.proposal.fixtures.length);
+      write("result", { ok: true });
+      endStream(res);
+    } catch (error) {
+      if (client.signal.aborted || res.writableEnded) {
+        finish("client-closed");
+        endStream(res);
+        return;
+      }
+      const message = error instanceof Error ? error.message : "The model request failed.";
+      finish("model-error", message);
+      write("result", { ok: false, message });
+      endStream(res);
+    } finally {
+      stops.close();
+    }
+  });
+}
+
+/** Append part2 and part 2 fixtures. Parser, picture, and part 1 stay. */
+async function servePart2(
+  res: ServerResponse,
+  store: Store,
+  when: { year: number; day: number },
+  now: Date,
+  model: ModelComplete | undefined,
+  modelFromKey: (apiKey: string) => ModelComplete,
+  liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
+): Promise<void> {
+  await withSpan("scaffold.part2", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
+    const finish = (outcome: string, message?: string) => {
+      span.setAttribute("scaffold.outcome", outcome);
+      if (message) span.setStatus({ code: SpanStatusCode.ERROR, message });
+    };
+    if (now.getTime() < Date.parse(unlocksAt(when.year, when.day))) {
+      finish("locked");
+      sendJson(res, 200, { ok: false, message: "This day is still locked." });
+      return;
+    }
+    const part2 = store.page(when.year, when.day, 2)?.text ?? null;
+    const article = part2 === null ? null : partArticle(part2, 2);
+    if (part2 === null) {
+      finish("no-page");
+      sendJson(res, 200, { ok: false, message: "Download part 2 before adding it." });
+      return;
+    }
+    if (article === null) {
+      finish("no-part2");
+      sendJson(res, 200, { ok: false, message: "The stored page has no part 2." });
+      return;
+    }
+    const scope = scaffoldScope(when.year, when.day);
+    const solve = store.scaffoldFile(scope, "Solve.hs");
+    if (!solve || solve.source.trim() === "") {
+      finish("no-scaffold");
+      sendJson(res, 200, { ok: false, message: "Scaffold this day before adding part 2." });
+      return;
+    }
+    const needsSolve = !solveParts(solve.source).includes(2);
+    const needsTests = !store.scaffoldFixtures(scope).some((fixture) => fixture.part === 2);
+    if (!needsSolve && !needsTests) {
+      finish("stored");
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const complete = scaffoldModel(store, model, modelFromKey);
+    if (!complete) {
+      finish("no-key");
+      sendJson(res, 200, { ok: false, reason: "no-key", message: "The xAI key is not set." });
+      return;
+    }
+    const client = new AbortController();
+    const write = startScaffoldStream(res, client);
+    res.on("close", () => {
+      if (!res.writableEnded) client.abort();
+    });
+    const stops = beginStageStops(liveStops, scope);
+    try {
+      await scaffoldPart2(
+        complete,
+        article,
+        client.signal,
+        (progress) => {
+          write("update", progress);
+        },
+        (stage) => {
+          if (!stage.ok) {
+            write("stage", { ok: false, stage: stage.stage, message: stage.message });
+            return;
+          }
+          try {
+            writePart2Stage(store, when.year, when.day, stage.stage, stage.proposal);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : "The scaffold was not stored.";
+            write("stage", { ok: false, stage: stage.stage, message });
+            return;
+          }
+          write("stage", { ok: true, stage: stage.stage });
+        },
+        (stage) => stops.signal(stage, client.signal),
+        { solve: needsSolve, tests: true },
+      );
+      finish("stored");
       write("result", { ok: true });
       endStream(res);
     } catch (error) {

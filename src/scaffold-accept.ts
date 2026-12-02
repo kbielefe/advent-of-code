@@ -50,9 +50,18 @@ export function puzzleText(part1: string, part2: string | null): string {
 
 /** The shared instructions plus the one stage this chat is writing. */
 export function stagePrompt(stage: ScaffoldStage): string {
-  const heading = `## Stage: ${stage}`;
+  return promptSection(`## Stage: ${stage}`, `The scaffold prompt has no ${stage} stage.`);
+}
+
+/** Part 2 after an existing scaffold: a stub to append, or part 2 fixtures. The stage id stays solve or tests. */
+export function part2StagePrompt(stage: "solve" | "tests"): string {
+  const heading = stage === "solve" ? "## Stage: part2" : "## Stage: part2-tests";
+  return promptSection(heading, `The scaffold prompt has no ${heading} stage.`);
+}
+
+function promptSection(heading: string, missing: string): string {
   const start = scaffoldPrompt.indexOf(heading);
-  if (start < 0) throw new Error(`The scaffold prompt has no ${stage} stage.`);
+  if (start < 0) throw new Error(missing);
   const shared = scaffoldPrompt.slice(0, scaffoldPrompt.search(/^## Stage: /m)).trimEnd();
   const rest = scaffoldPrompt.slice(start + heading.length);
   const next = rest.search(/^## Stage: /m);
@@ -88,6 +97,47 @@ export async function scaffoldStages(
   start("tests");
   start("picture");
 
+  const settled = await Promise.allSettled(jobs);
+  if (signal.aborted) throw abortError();
+
+  let proposal: ScaffoldProposal = { files: [], fixtures: [], picture: null };
+  for (const item of settled) {
+    if (item.status === "rejected") {
+      if (isAbort(item.reason)) throw item.reason instanceof Error ? item.reason : abortError();
+      continue;
+    }
+    if (item.value.ok) proposal = mergeProposals(proposal, item.value.proposal);
+  }
+  return { ok: true, proposal };
+}
+
+/**
+ * Part 2 on a day that already has Solve.hs.
+ * The solve chat appends `part2`. The tests chat writes part 2 fixtures.
+ * Parser and picture stay as they are.
+ */
+export async function scaffoldPart2(
+  complete: ModelComplete,
+  puzzle: string,
+  signal: AbortSignal,
+  onUpdate: (update: StageUpdate) => void,
+  onStage: (result: StageResult) => void,
+  stageSignal: ((stage: ScaffoldStage) => AbortSignal) | undefined,
+  which: { solve: boolean; tests: boolean },
+): Promise<ScaffoldRun> {
+  if (signal.aborted) throw abortError();
+  const forStage = (stage: ScaffoldStage) => stageSignal?.(stage) ?? signal;
+  const jobs: Promise<StageResult>[] = [];
+  if (which.solve) {
+    jobs.push(
+      runStage(complete, "solve", puzzle, signal, forStage("solve"), onUpdate, onStage, undefined, part2StagePrompt("solve")),
+    );
+  }
+  if (which.tests) {
+    jobs.push(
+      runStage(complete, "tests", puzzle, signal, forStage("tests"), onUpdate, onStage, undefined, part2StagePrompt("tests")),
+    );
+  }
   const settled = await Promise.allSettled(jobs);
   if (signal.aborted) throw abortError();
 
@@ -257,6 +307,7 @@ async function runStage(
   onUpdate: (update: StageUpdate) => void,
   onStage: (result: StageResult) => void,
   imagine?: ImagineImage,
+  system?: string,
 ): Promise<StageResult> {
   if (parent.aborted) throw abortError();
   if (signal.aborted) return stopped(stage, onStage);
@@ -267,7 +318,7 @@ async function runStage(
   }
   let raw: string;
   try {
-    raw = await complete({ system: stagePrompt(stage), user, signal }, (progress) => {
+    raw = await complete({ system: system ?? stagePrompt(stage), user, signal }, (progress) => {
       onUpdate({ ...progress, stage });
     });
   } catch (error) {
@@ -364,6 +415,76 @@ function mergeProposals(current: ScaffoldProposal, next: ScaffoldProposal): Scaf
     fixtures: next.fixtures.length > 0 ? next.fixtures : current.fixtures,
     picture: next.picture ?? current.picture,
   };
+}
+
+/**
+ * Append `part2` onto the stored Solve.hs, or replace part 2 fixtures.
+ * An edited part 1 stays. Part 1 fixtures stay. An empty part 2 fixture list leaves stored rows as they are.
+ */
+export function writePart2Stage(
+  store: Store,
+  year: number,
+  day: number,
+  stage: ScaffoldStage,
+  proposal: ScaffoldProposal,
+): void {
+  if (stage !== "solve" && stage !== "tests") throw new Error("Part 2 adds a stub and fixtures.");
+  const scope = scaffoldScope(year, day);
+  store.transaction(() => {
+    if (stage === "solve") {
+      const existing = store.scaffoldFile(scope, "Solve.hs");
+      if (!existing) throw new Error("This day has no scaffold.");
+      const next = proposal.files.find((file) => file.path === "Solve.hs");
+      if (!next) throw new Error("The scaffold has no Solve.hs.");
+      const source = appendPart2(existing.source, next.source);
+      if (source === existing.source) return;
+      store.putScaffoldFile({
+        scope,
+        path: "Solve.hs",
+        role: "human",
+        source,
+        edited: existing.edited === true,
+      });
+      rewriteExport(store, scope);
+      return;
+    }
+    const part2 = proposal.fixtures.filter((fixture) => fixture.part === 2);
+    if (part2.length === 0) return;
+    const kept = store
+      .scaffoldFixtures(scope)
+      .filter((fixture) => fixture.part !== 2)
+      .map(({ part, name, input, expected, call }) => ({ part, name, input, expected, ...(call ? { call } : {}) }));
+    store.replaceScaffoldFixtures(scope, [...kept, ...part2]);
+  });
+}
+
+/** The `part2` binding from a model reply, including a full module that also contains `part1`. */
+export function part2Binding(source: string): string | null {
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((line) => /^part2\b/.test(line));
+  if (start < 0) return null;
+  let end = start + 1;
+  while (end < lines.length) {
+    const line = lines[end] ?? "";
+    if (line.trim() === "" || /^\s/.test(line) || /^part2\b/.test(line)) {
+      end += 1;
+      continue;
+    }
+    break;
+  }
+  while (end > start && (lines[end - 1] ?? "").trim() === "") end -= 1;
+  const binding = lines.slice(start, end).join("\n");
+  if (!/^part2\b/m.test(binding) || !/(?:::|=)/.test(binding)) return null;
+  return binding;
+}
+
+/** `part2` appended under the existing module. A module that already binds `part2` is unchanged. */
+export function appendPart2(existing: string, addition: string): string {
+  if (hasPartBinding(existing, "part2")) return existing;
+  const binding = part2Binding(addition);
+  if (binding === null) throw new Error("The scaffold has no part2.");
+  const base = existing.endsWith("\n") ? existing.replace(/\n+$/, "\n") : `${existing}\n`;
+  return `${base}\n${binding}\n`;
 }
 
 function writeSolve(store: Store, scope: string, proposal: ScaffoldProposal): boolean {

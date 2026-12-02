@@ -673,6 +673,13 @@ describe("workshop page", () => {
 		expect(find(page, "picture-redo")?.className).toBe("rail-item");
 		expect(find(page, "scaffold-day")?.textContent).toBe("Scaffold again");
 		expect(find(page, "scaffold-day")?.className).toBe("rail-item");
+		expect(find(page, "part2-scaffold")).toBeUndefined();
+		render(page, { ...day, canAddPart2: true });
+		expect(find(page, "part2-scaffold")?.textContent).toBe("Add part 2");
+		expect(find(page, "part2-scaffold")?.dataset.scaffold).toBe("part2");
+		render(page, { ...day, canAddPart2: true }, { scaffolding: true });
+		expect(find(page, "part2-scaffold")?.textContent).toBe("Adding part 2");
+		expect(find(page, "part2-scaffold")?.disabled).toBe(true);
 		render(page, day, { part: 2 });
 		expect(find(page, "tab-2")?.getAttribute("aria-selected")).toBe("true");
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);

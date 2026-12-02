@@ -7,9 +7,12 @@ import {
 	picturePromptFrom,
 	proposalForStage,
 	proposalFromModel,
+	appendPart2,
+	part2Binding,
 	saveSolve,
 	scaffoldPicture,
 	scaffoldStages,
+	writePart2Stage,
 	writeScaffoldStage,
 	type ScaffoldProposal,
 	type ScaffoldStage,
@@ -143,6 +146,67 @@ describe("scaffold accept", () => {
 			});
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
 			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(beforeExport);
+		});
+	});
+
+	test("appends part2 onto an edited module and keeps part 1 fixtures", () => {
+		expect(part2Binding("module Solve where\npart1 _ = 9\n\npart2 :: Input -> Int\npart2 _ = 0\n")).toBe(
+			"part2 :: Input -> Int\npart2 _ = 0",
+		);
+		const edited = "module Solve where\npart1 _ = 4\n";
+		expect(appendPart2(edited, "module Solve where\npart1 _ = 9\npart2 _ = 0\n")).toBe(
+			"module Solve where\npart1 _ = 4\n\npart2 _ = 0\n",
+		);
+		expect(appendPart2("module Solve where\npart1 _ = 4\npart2 _ = 1\n", "part2 _ = 0\n")).toBe(
+			"module Solve where\npart1 _ = 4\npart2 _ = 1\n",
+		);
+		expect(() => appendPart2(edited, "module Solve where\npart1 _ = 9\n")).toThrow(/no part2/);
+
+		withStore((store) => {
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Parse.hs",
+				role: "generated",
+				source: parseSource,
+			});
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Solve.hs",
+				role: "human",
+				source: edited,
+				edited: true,
+			});
+			store.putScaffoldFixture({
+				scope: "2025/3",
+				part: 1,
+				name: "kept",
+				input: "1\n",
+				expected: "4",
+			});
+			writePart2Stage(store, 2025, 3, "solve", {
+				files: [{ path: "Solve.hs", source: "module Solve where\npart1 _ = 9\npart2 _ = 0\n" }],
+				fixtures: [],
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({
+				source: "module Solve where\npart1 _ = 4\n\npart2 _ = 0\n",
+				edited: true,
+			});
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "part2"');
+			writePart2Stage(store, 2025, 3, "tests", {
+				files: [],
+				fixtures: [
+					{ part: 1, name: "replaced", input: "9\n", expected: "1" },
+					{ part: 2, name: "second", input: "2\n", expected: "0" },
+				],
+				picture: null,
+			});
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => [fixture.part, fixture.name])).toEqual([
+				[1, "kept"],
+				[2, "second"],
+			]);
+			writePart2Stage(store, 2025, 3, "tests", { files: [], fixtures: [], picture: null });
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["kept", "second"]);
 		});
 	});
 

@@ -1131,6 +1131,80 @@ describe("workshop server", () => {
 			expect(store.scaffoldFile("2025/3", "Solve.hs")?.edited).toBe(true);
 		}, { model });
 	});
+
+	test("part 2 appends a stub onto an edited Solve.hs and adds part 2 fixtures", async () => {
+		const article = `<article class="day-desc"><h2 id="part2">--- Part Two ---</h2><p>part two text</p></article>`;
+		const users: string[] = [];
+		let calls = 0;
+		const model: ModelComplete = async ({ system, user }) => {
+			calls += 1;
+			users.push(user);
+			if (system.includes("Stage: part2-tests")) {
+				return JSON.stringify({
+					fixtures: [
+						{ part: 1, name: "nope", input: "9\n", expected: "1" },
+						{ part: 2, name: "second", input: "2\n", expected: "0" },
+					],
+				});
+			}
+			if (system.includes("Stage: part2")) {
+				return JSON.stringify({
+					files: [{ path: "Solve.hs", source: "module Solve where\npart1 _ = 9\npart2 _ = 0\n" }],
+				});
+			}
+			throw new Error("unexpected stage");
+		};
+		await withServer(UNLOCK, recorder().get, async ({ base, store }) => {
+			expect((await post(base, "/api/scaffold/part2", { year: 2025, day: 3 })).body).toEqual({
+				ok: false,
+				message: "Download part 2 before adding it.",
+			});
+			store.putPage({ year: 2025, day: 3, part: 2, text: article, fetchedAt: UNLOCK });
+			expect((await post(base, "/api/scaffold/part2", { year: 2025, day: 3 })).body).toEqual({
+				ok: false,
+				message: "Scaffold this day before adding part 2.",
+			});
+			store.putPage({ year: 2025, day: 3, part: 1, text: "stored-part-one", fetchedAt: UNLOCK });
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Parse.hs",
+				role: "generated",
+				source: "module Parse where\nparse = Input\n",
+			});
+			store.putScaffoldFile({
+				scope: "2025/3",
+				path: "Solve.hs",
+				role: "human",
+				source: "module Solve where\npart1 _ = 4\n",
+				edited: true,
+			});
+			store.putScaffoldFixture({ scope: "2025/3", part: 1, name: "kept", input: "1\n", expected: "4" });
+			const before = await get(base, "/api/day?year=2025&day=3");
+			expect(before.canAddPart2).toBe(true);
+			expect(calls).toBe(0);
+
+			expect((await post(base, "/api/scaffold/part2", { year: 2025, day: 3 })).body).toEqual({ ok: true });
+			expect(calls).toBe(2);
+			expect(users).toEqual([article, article]);
+			expect(store.scaffoldFile("2025/3", "Solve.hs")).toMatchObject({
+				source: "module Solve where\npart1 _ = 4\n\npart2 _ = 0\n",
+				edited: true,
+			});
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("parse = Input");
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain('foreign export ccall "part2"');
+			expect(store.picture("2025/3")).toBeNull();
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => [fixture.part, fixture.name])).toEqual([
+				[1, "kept"],
+				[2, "second"],
+			]);
+			const after = await get(base, "/api/day?year=2025&day=3");
+			expect(after.canAddPart2).toBe(false);
+			expect((after.scaffold as { parts: { part: number }[] }).parts.map((part) => part.part)).toEqual([1, 2]);
+
+			expect((await post(base, "/api/scaffold/part2", { year: 2025, day: 3 })).body).toEqual({ ok: true });
+			expect(calls).toBe(2);
+		}, { model });
+	});
 });
 
 function recorder(handler: (url: string) => Promise<HttpResponse> = async () => ({ status: 404, body: "" })): {

@@ -651,6 +651,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
+	if (state.canAddPart2) actions.append(part2Button(doc, session.scaffolding === true));
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
 	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
 	rail.append(actions);
@@ -1113,6 +1114,18 @@ function action(doc, label, target, part) {
 	return button;
 }
 
+function part2Button(doc, scaffolding) {
+	const button = doc.createElement("button");
+	button.id = "part2-scaffold";
+	button.type = "button";
+	button.className = scaffolding ? "rail-item is-working" : "rail-item";
+	button.dataset.scaffold = "part2";
+	button.disabled = scaffolding;
+	button.textContent = scaffolding ? "Adding part 2" : "Add part 2";
+	if (scaffolding) button.setAttribute?.("aria-busy", "true");
+	return button;
+}
+
 function scaffoldButton(doc, scaffolding, again) {
 	const button = doc.createElement("button");
 	button.id = "scaffold-day";
@@ -1197,6 +1210,7 @@ function boot(doc) {
 	let thinkingQueued = false;
 	let scaffoldGen = 0;
 	let scaffoldAbort = null;
+	let scaffoldUrl = "/api/scaffold";
 	let refreshGen = 0;
 	let picturing = false;
 	let pictureOffer = false;
@@ -1238,7 +1252,8 @@ function boot(doc) {
 		const scaffoldAction = event.target.closest?.("[data-scaffold]");
 		if (scaffoldAction) {
 			if (scaffoldAction.disabled || busy || bench.running) return;
-			void beginScaffold();
+			const path = scaffoldAction.dataset.scaffold === "part2" ? "/api/scaffold/part2" : "/api/scaffold";
+			void beginScaffold(path);
 			return;
 		}
 		const copy = event.target.closest?.("#copy-answer");
@@ -1387,6 +1402,7 @@ function boot(doc) {
 	async function beginDownload(target) {
 		busy = true;
 		doc.getElementById("notice").dataset.hold = "";
+		let addPart2 = false;
 		try {
 			if (target?.target === "part1") {
 				const targets = [];
@@ -1400,9 +1416,11 @@ function boot(doc) {
 			const result = await runDownload(io, prompt, target);
 			doc.getElementById("notice").textContent = describeResult(result);
 			if (result.ok || result.reason === "cached") await refresh();
+			addPart2 = result.ok === true && target?.target === "page" && target?.part === 2 && state?.canAddPart2 === true;
 		} finally {
 			busy = false;
 		}
+		if (addPart2) await beginScaffold("/api/scaffold/part2");
 	}
 
 	const io = {
@@ -1414,7 +1432,7 @@ function boot(doc) {
 		},
 		scaffold(onUpdate, onStage) {
 			return postScaffold(
-				"/api/scaffold",
+				scaffoldUrl,
 				{ year: state.year, day: state.day },
 				onUpdate,
 				onStage,
@@ -1724,11 +1742,14 @@ function boot(doc) {
 		}
 	}
 
-	async function beginScaffold() {
+	async function beginScaffold(path = "/api/scaffold") {
 		if (busy || bench.running || !state) return;
-		pictureGen += 1;
-		pictureAbort?.abort();
-		picturing = false;
+		scaffoldUrl = path;
+		if (path === "/api/scaffold") {
+			pictureGen += 1;
+			pictureAbort?.abort();
+			picturing = false;
+		}
 		const generation = ++scaffoldGen;
 		scaffoldAbort?.abort();
 		const controller = new AbortController();
@@ -1776,7 +1797,17 @@ function boot(doc) {
 						paintSession();
 						return;
 					}
-					if (name === "solve" || name === "parser" || name === "tests") void refresh();
+					if (name === "solve" || name === "parser" || name === "tests") {
+						const previous = state?.scaffold?.solve;
+						void refresh().then(() => {
+							if (generation !== scaffoldGen) return;
+							if (name !== "solve" || typeof previous !== "string") return;
+							if (bench.solve === previous && state?.scaffold?.solve !== previous) {
+								bench.solve = null;
+								render(doc, state, session());
+							}
+						});
+					}
 				},
 				open() {
 					pauseWait();
