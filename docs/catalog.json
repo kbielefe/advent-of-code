@@ -1,0 +1,34 @@
+{
+  "days": [
+    {
+      "year": 2025,
+      "day": 1,
+      "title": "Secret Entrance",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2025/1/picture.jpg"
+    },
+    {
+      "year": 2026,
+      "day": 1,
+      "title": "Dusty Shed",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2026/1/picture.jpg"
+    },
+    {
+      "year": 2026,
+      "day": 2,
+      "title": "Fulminating Farmland",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2026/2/picture.jpg"
+    }
+  ]
+}
