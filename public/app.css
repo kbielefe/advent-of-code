@@ -806,6 +806,20 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	text-wrap: balance;
 }
 
+a.puzzle-title {
+	display: block;
+	width: fit-content;
+	max-width: 100%;
+	text-decoration: none;
+}
+
+a.puzzle-title:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--color-christmas-gold);
+	text-decoration-thickness: 3px;
+	text-underline-offset: 0.12em;
+}
+
 .rail-actions {
 	display: flex;
 	flex-direction: column;

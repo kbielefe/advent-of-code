@@ -9,5 +9,6 @@ advent.db-*
 # Machine-local settings, including the Alloy OTLP endpoint.
 .env
 
-# Wasm written by haskell/compile.
+# Wasm written by haskell/compile. The published site is the exception.
 *.wasm
+!docs/**/*.wasm

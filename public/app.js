@@ -628,7 +628,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	const picture = state.part1 !== null ? scenarioPicture(doc, state.picture) : null;
 	if (picture) rail.append(picture);
 	const title = puzzleTitle(state.part1Html);
-	const heading = title === "" ? null : puzzleHeading(doc, title);
+	const heading = title === "" ? null : puzzleHeading(doc, title, state.year, state.day);
 
 	if (!ready) {
 		const actions = railActions(doc);
@@ -666,10 +666,13 @@ function dayPage(doc, state, session, scaffold, running) {
 	return columns;
 }
 
-function puzzleHeading(doc, title) {
-	const heading = doc.createElement("h2");
+function puzzleHeading(doc, title, year, day) {
+	const heading = doc.createElement("a");
 	heading.id = "puzzle-title";
 	heading.className = "puzzle-title";
+	heading.href = `https://adventofcode.com/${year}/day/${day}`;
+	heading.target = "_blank";
+	heading.rel = "noreferrer";
 	heading.textContent = title;
 	return heading;
 }

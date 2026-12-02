@@ -468,6 +468,37 @@ export class Store {
     return row ? toScaffoldFile(row) : null;
   }
 
+  /** Every scope that has a scaffold file, including `sample`. */
+  scaffoldScopes(): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT scope FROM scaffold_files ORDER BY scope")
+      .all() as { scope: string }[];
+    return rows.map((row) => row.scope);
+  }
+
+  /** Every stored puzzle page. The publisher uses this only to refuse a copy. */
+  listPages(): Page[] {
+    const rows = this.db
+      .prepare("SELECT year, day, part, text, fetched_at FROM pages ORDER BY year, day, part")
+      .all() as PageRow[];
+    return rows.map(toPage);
+  }
+
+  /** Official and scratch input bodies. The publisher uses this only to refuse a copy. */
+  inputBodies(): string[] {
+    const rows = this.db.prepare("SELECT body FROM inputs ORDER BY year, day, kind, name").all() as { body: string }[];
+    return rows.map((row) => row.body);
+  }
+
+  /** Example inputs from both fixture tables. The publisher uses this only to refuse a copy. */
+  fixtureInputs(): string[] {
+    const older = this.db.prepare("SELECT input FROM fixtures ORDER BY year, day, part, name").all() as { input: string }[];
+    const current = this.db
+      .prepare("SELECT input FROM scaffold_fixtures ORDER BY scope, part, name")
+      .all() as { input: string }[];
+    return [...older, ...current].map((row) => row.input);
+  }
+
   /** Draw.js, Export.hs, Parse.hs, then Solve.hs. */
   scaffoldFiles(scope: string): ScaffoldFile[] {
     assertScope(scope);

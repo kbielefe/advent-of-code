@@ -406,7 +406,10 @@ describe("workshop page", () => {
 		});
 		expect(page.getElementById("title")?.textContent).toBe("December 3");
 		expect(page.getElementById("prev")?.id).toBe("prev");
-		expect(find(page, "puzzle-title")?.textContent).toBe("Secret Entrance");
+		const title = find(page, "puzzle-title");
+		expect(title?.textContent).toBe("Secret Entrance");
+		expect(title?.href).toBe("https://adventofcode.com/2025/day/3");
+		expect(title?.target).toBe("_blank");
 		const columns = walk(page.getElementById("panel")).find((node) => node.className === "day-columns");
 		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
 		expect(columns?.children[1]?.children[0]?.id).toBe("puzzle-title");

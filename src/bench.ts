@@ -13,12 +13,13 @@ export type PreparedBench =
 
 export type CompileOutcome = { ok: true; wasm: Buffer } | { ok: false; output: string };
 
-export type BenchBinding = "part1" | "part2";
+export type BenchBinding = "part1" | "part2" | "answer";
 
 export type CommandResult = { status: number | null; stdout: string; stderr: string };
 
 /** Turn the stored parser and one stub into files haskell/compile can mount together. */
 export function prepareBench(parser: string, stub: string, binding: BenchBinding = "part1"): PreparedBench {
+  if (!isBenchBinding(binding)) return { ok: false, output: "The bench binding is part1, part2, or answer." };
   if (parser.trim() === "") return { ok: false, output: "This day has no parser." };
   if (stub.trim() === "") return { ok: false, output: "The stub is empty." };
 
@@ -82,6 +83,7 @@ export function compileBench(
 }
 
 export function driverSource(parserModule: string, stubModule: string, binding: BenchBinding = "part1"): string {
+  if (!isBenchBinding(binding)) throw new Error("The bench binding is part1, part2, or answer.");
   return `{-# LANGUAGE FlexibleInstances #-}
 module Main where
 
@@ -109,6 +111,10 @@ main = do
   source <- getContents
   putStr (render (BenchStub.${binding} (BenchParser.parse source)))
 `;
+}
+
+function isBenchBinding(binding: string): binding is BenchBinding {
+  return binding === "part1" || binding === "part2" || binding === "answer";
 }
 
 function ensureModule(

@@ -14,7 +14,7 @@ The app GETs a day's page at most once per part and the input at most once. It n
 advent-of-code (https://github.com/kbielefe/advent-of-code) by Karl Bielefeldt <karl.bielefeldt@gmail.com>
 ```
 
-Puzzle text, inputs, examples, fixtures, guesses, generated pictures, and the adventofcode.com session id stay out of git. They live in the local SQLite database `advent.db`. The workshop page asks for the session cookie when a download needs it. The workshop asks for the xAI key when a scaffold needs it, and that key lives in `advent.db` with the session id. It is not `XAI_API_KEY` in `.env`. The app warns when a guess is already known to be wrong.
+Puzzle prose, inputs, examples, fixtures, guesses, and the adventofcode.com session id stay out of git. They live in the local SQLite database `advent.db`. A published day in `docs/` copies that day's puzzle title, generated picture, `Solve.hs`, `Parse.hs`, and wasm. The workshop page asks for the session cookie when a download needs it. The workshop asks for the xAI key when a scaffold needs it, and that key lives in `advent.db` with the session id. It is not `XAI_API_KEY` in `.env`. The app warns when a guess is already known to be wrong.
 
 Run `npm start` and open http://127.0.0.1:4173. `AOC_NOW` set to an ISO time moves the workshop clock, and downloads use that clock.
 
@@ -36,6 +36,10 @@ A day's Haskell lives in `advent.db`. The files are `Parse.hs`, `Solve.hs`, and 
 A compile writes those files to a temporary directory and `haskell/compile` mounts that directory. The directory is removed when the compile finishes. The instructions for the model are `src/scaffold-prompt.md`. The sample day is not a puzzle. Its scope is `sample`, and it compiles with the same Podman image.
 
 On a day whose page is already stored, Scaffold asks the model. Parser, tests, and the picture run at the same time as the solve chat. While that request runs, the page shows how long it has been waiting and the model's thinking as it arrives. When the model starts writing, the page says how many characters have arrived. `Solve.hs` is stored when that chat returns. An edited `Solve.hs` or `Parse.hs` is left as it is. The picture stage writes one still prompt, then the app requests a square 1k medium image and stores it. Redo asks for the picture again and replaces the stored image. The day page shows it from `advent.db`, and a day without one says so. The model is `grok-4.7` unless `XAI_MODEL` names another one.
+
+## Pages
+
+`npm run pages` rebuilds `docs/` from `advent.db`. It compiles each published day with the Podman image, so the image has to exist on this machine. GitHub Pages can serve the `docs/` folder from `master`. The site does not contact adventofcode.com. It shows the puzzle title, links to that day's page, and runs the wasm on an input the visitor pastes or chooses. Puzzle prose, inputs, examples, and fixtures are not in that folder.
 
 ## Telemetry
 

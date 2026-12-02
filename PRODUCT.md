@@ -10,11 +10,11 @@ web
 
 Karl Bielefeldt, working alone. The local app is a single-operator tool. He uses it at the machine that holds this repo, on one Advent of Code day at a time.
 
-A second audience exists only for the separate static site: a visitor who picks a published year and day, pastes an input, and watches that day's visualization. That site does not call adventofcode.com.
+A second audience exists only for the separate static site: a visitor who picks a published year and day, pastes an input or chooses a file, and runs that day's compiled solution. The page shows the puzzle title, the generated picture, and the Haskell. That site does not call adventofcode.com.
 
 ## Product Purpose
 
-A local workshop for working an Advent of Code day, and a separate static site that only plays a published visualization.
+A local workshop for working an Advent of Code day, and a separate static site that runs a published solution in the browser.
 
 The workshop counts down to unlock on a local clock, downloads that day's page and input when asked, and has a model scaffold the day. Karl writes the puzzle algorithm. The app runs his code in the browser. He copies an answer, submits it on adventofcode.com himself, and records the verdict here.
 
@@ -34,13 +34,13 @@ Unlock is midnight US Eastern, 05:00 UTC. The countdown does not ask the site wh
 
 Work continues in this repo on master. The `haskell` branch is history. The 2015–2024 Scala solutions stay where they are and this workspace does not run them.
 
-Puzzle prose, personal inputs, examples, generated pictures, and fixtures stay in the gitignored local store `advent.db`. Scratch inputs are named local inputs and do not replace the cached official input. Part 2 is a second download of the page, after part 1, and only adds part 2 scaffolding.
+Puzzle prose, personal inputs, examples, and fixtures stay in the gitignored local store `advent.db`. `npm run pages` copies a published day's puzzle title, generated picture, `Solve.hs`, and `Parse.hs` into `docs/`. Scratch inputs are named local inputs and do not replace the cached official input. Part 2 is a second download of the page, after part 1, and only adds part 2 scaffolding.
 
 The model writes the scaffold as each chat returns. While the model works, the page shows its thinking. The local server calls the xAI API at `https://api.x.ai/v1`. The key is in the local database, and the page asks for it.
 
 He copies the shown answer and submits it on adventofcode.com, then records correct, incorrect, high, or low. High and low apply when the answer is numeric. The app remembers every guess and warns when a guess is already known to be wrong.
 
-The public site's name is undecided.
+The public page uses the Workshop wordmark. A different name for the site is still open.
 
 ## Capabilities and Constraints
 
@@ -48,7 +48,7 @@ The only adventofcode.com requests are GET of a day's page, at most once per par
 
 The host installs Podman and builds the repo's GHC wasm image. It does not install ghc-wasm-meta, Nix, GHCup, or a `~/.ghc-wasm` toolchain. Compiling a day mounts the source and writes the wasm artifact. The browser runs that artifact.
 
-On a scaffolded day, the working surface is one day. Karl edits `part1` and `part2`, with syntax highlighting. The parser, the types, and the generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The public visualization site is out of this surface.
+On a scaffolded day, the working surface is one day. Karl edits `part1` and `part2`, with syntax highlighting. The parser, the types, and the generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The public site is a separate static tree in `docs/`.
 
 Private leaderboards are out of scope.
 
@@ -56,9 +56,7 @@ Private leaderboards are out of scope.
 
 The local app is named Workshop. Its look is taken from ~/source/who-do-i-have: a cream page, a Christmas red header, a gold rule, green accents, Mountains of Christmas for the day title and the wordmark, Inter for the year, dialog titles, labels, body, and the rendered puzzle part, a monospace face for code and for a stored page that has no article, and Bootstrap-icon snow that is hidden when the user prefers reduced motion. It does not copy adventofcode.com's design or its name.
 
-A published day's animation is free-form and reuses shared pieces. The first shared piece is a grid with cells, a marker, and playback. That grid is the picture when the puzzle state is a field of cells, and it must run on the static site. Another shape is drawn on its own. The workshop does not play that drawing.
-
-Puzzle text and inputs are not republished.
+The public site runs the published wasm. It shows the puzzle title and the generated picture, and it does not republish puzzle prose or inputs.
 
 ## Evidence on Hand
 

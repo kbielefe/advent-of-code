@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "vite-node src/main.ts",
+    "pages": "vite-node src/publish-cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
