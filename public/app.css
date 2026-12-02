@@ -777,8 +777,13 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	margin-top: 1.15rem;
 }
 
+.day-columns.has-cases {
+	grid-template-columns: 14.5rem minmax(0, 1.35fr) minmax(17rem, 0.72fr);
+}
+
 .day-rail,
-.day-work {
+.day-work,
+.day-cases {
 	display: flex;
 	flex-direction: column;
 	gap: 0.85rem;
@@ -923,11 +928,11 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	cursor: pointer;
 }
 
-.part-tabs button:hover:not(:disabled, [aria-selected="true"]) {
+.part-tabs button:hover:not(:disabled, [aria-checked="true"]) {
 	background: #f3ecdf;
 }
 
-.part-tabs button[aria-selected="true"] {
+.part-tabs button[aria-checked="true"] {
 	background: var(--color-christmas-green);
 	color: #fff;
 }
@@ -1463,6 +1468,16 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	color: var(--color-christmas-red);
 }
 
+@media (max-width: 1100px) {
+	.day-columns.has-cases {
+		grid-template-columns: 14.5rem minmax(0, 1fr);
+	}
+
+	.day-columns.has-cases .day-cases {
+		grid-column: 2;
+	}
+}
+
 @media (max-width: 800px) {
 	.day-heading {
 		gap: 0.35rem;
@@ -1473,9 +1488,14 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	}
 
 	.day-columns,
+	.day-columns.has-cases,
 	.bench,
 	.example-compare {
 		grid-template-columns: 1fr;
+	}
+
+	.day-columns.has-cases .day-cases {
+		grid-column: auto;
 	}
 
 	.day-rail .picture-magnify {

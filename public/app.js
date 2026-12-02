@@ -646,8 +646,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	}
 
 	const part = selectedPart(scaffold, session);
-	const view = session.view === "cases" ? "cases" : "part";
-	rail.append(partTabs(doc, scaffold, part, running, view));
+	rail.append(partTabs(doc, scaffold, part, running));
 	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
@@ -655,14 +654,15 @@ function dayPage(doc, state, session, scaffold, running) {
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
 	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
 	rail.append(actions);
-	if (view === "cases") {
-		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
-	} else {
-		if (heading) work.append(heading);
-		work.append(solveCard(doc, scaffold, session, part));
-		if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
-	}
-	columns.append(rail, work);
+	if (heading) work.append(heading);
+	work.append(solveCard(doc, scaffold, session, part));
+	if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
+	const cases = doc.createElement("div");
+	cases.id = "day-cases";
+	cases.className = "day-cases";
+	cases.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
+	columns.className = "day-columns has-cases";
+	columns.append(rail, work, cases);
 	return columns;
 }
 
@@ -897,8 +897,10 @@ function partTab(doc, part, selected, scaffolded, running) {
 	button.dataset.partTab = String(part);
 	button.textContent = `Part ${part}`;
 	button.disabled = running || !scaffolded;
-	button.setAttribute?.("role", "tab");
-	button.setAttribute?.("aria-selected", selected ? "true" : "false");
+	button.setAttribute?.("role", "radio");
+	button.setAttribute?.("aria-checked", selected ? "true" : "false");
+	button.setAttribute?.("aria-controls", "day-cases");
+	button.tabIndex = selected ? 0 : -1;
 	if (!scaffolded) button.setAttribute?.("aria-disabled", "true");
 	return button;
 }
@@ -907,7 +909,7 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 	const section = doc.createElement("section");
 	section.className = "test-cases";
 	const heading = doc.createElement("h2");
-	heading.textContent = "test cases";
+	heading.textContent = `Part ${part} test cases`;
 	section.append(heading);
 	const hasInput = officialInput != null;
 	const runnable = fixtures.filter((fixture) => !isCallFixture(fixture));
@@ -1145,30 +1147,17 @@ function selectedPart(scaffold, session) {
 	return listed[0]?.part ?? 1;
 }
 
-function partTabs(doc, scaffold, part, running, view = "part") {
+function partTabs(doc, scaffold, part, running) {
 	const parts = new Set((scaffold?.parts ?? []).map((item) => item.part));
 	const tabs = doc.createElement("div");
 	tabs.className = "part-tabs";
-	tabs.setAttribute?.("role", "tablist");
-	tabs.setAttribute?.("aria-label", "Day");
+	tabs.setAttribute?.("role", "radiogroup");
+	tabs.setAttribute?.("aria-label", "Part");
 	tabs.append(
-		partTab(doc, 1, view === "part" && part === 1, parts.size === 0 || parts.has(1), running),
-		partTab(doc, 2, view === "part" && part === 2, parts.has(2), running),
-		casesTab(doc, view === "cases", running),
+		partTab(doc, 1, part === 1, parts.size === 0 || parts.has(1), running),
+		partTab(doc, 2, part === 2, parts.has(2), running),
 	);
 	return tabs;
-}
-
-function casesTab(doc, selected, running) {
-	const button = doc.createElement("button");
-	button.type = "button";
-	button.id = "tab-cases";
-	button.dataset.partTab = "cases";
-	button.textContent = "Test cases";
-	button.disabled = running;
-	button.setAttribute?.("role", "tab");
-	button.setAttribute?.("aria-selected", selected ? "true" : "false");
-	return button;
 }
 
 function parkRun(doc) {
@@ -1238,6 +1227,24 @@ function boot(doc) {
 		pictureBox?.close();
 	});
 
+	doc.getElementById("panel").addEventListener("keydown", (event) => {
+		const tab = event.target.closest?.("[data-part-tab]");
+		if (!tab || bench.running) return;
+		const dir = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+		if (dir === 0) return;
+		const enabled = [1, 2].filter((part) => {
+			const button = doc.getElementById(`tab-${part}`);
+			return button && button.disabled !== true;
+		});
+		const index = enabled.indexOf(bench.part);
+		const next = enabled[(index + dir + enabled.length) % enabled.length];
+		if (next === undefined || next === bench.part) return;
+		event.preventDefault();
+		bench.part = next;
+		render(doc, state, session());
+		doc.getElementById(`tab-${next}`)?.focus?.();
+	});
+
 	doc.getElementById("panel").addEventListener("click", (event) => {
 		if (event.target.closest?.("#picture-magnify")) {
 			openPictureBox(doc);
@@ -1296,12 +1303,12 @@ function boot(doc) {
 		const tab = event.target.closest?.("[data-part-tab]");
 		if (tab) {
 			if (tab.disabled || bench.running) return;
-			if (tab.dataset.partTab === "cases") bench.view = "cases";
-			else {
-				bench.view = "part";
-				bench.part = Number(tab.dataset.partTab);
+			const next = Number(tab.dataset.partTab);
+			if (next !== bench.part) {
+				bench.part = next;
+				render(doc, state, session());
 			}
-			render(doc, state, session());
+			doc.getElementById(`tab-${bench.part}`)?.focus?.();
 			return;
 		}
 		const button = event.target.closest?.("[data-target]");
