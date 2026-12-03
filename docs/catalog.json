@@ -32,6 +32,16 @@
       ],
       "picture": "2026/2/picture.jpg",
       "viz": "2026/2/viz.js"
+    },
+    {
+      "year": 2026,
+      "day": 3,
+      "title": "Foggy Forest",
+      "parts": [
+        1
+      ],
+      "picture": "2026/3/picture.jpg",
+      "viz": null
     }
   ]
 }

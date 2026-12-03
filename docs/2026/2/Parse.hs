@@ -1,17 +1,9 @@
 module Parse where
 
-data Color = Red | Orange | Yellow | Green | Blue | Violet
-  deriving (Eq, Show)
+import Data.List (elemIndex)
+import Data.Maybe (mapMaybe)
 
-type Input = [Color]
+type Input = [Int]
 
 parse :: String -> Input
-parse = map toColor . filter (`elem` "roygbv")
-  where
-    toColor 'r' = Red
-    toColor 'o' = Orange
-    toColor 'y' = Yellow
-    toColor 'g' = Green
-    toColor 'b' = Blue
-    toColor 'v' = Violet
-    toColor _ = error "invalid color"
+parse = mapMaybe (`elemIndex` "roygbv")
