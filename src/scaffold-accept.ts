@@ -280,6 +280,35 @@ export function saveSolve(
   return { ok: true };
 }
 
+/** The human's edit of Parse.hs. Export.hs is rewritten from the stored Solve.hs. */
+export function saveParse(
+  store: Store,
+  year: number,
+  day: number,
+  source: string,
+): { ok: true } | { ok: false; message: string } {
+  if (source.trim() === "") return { ok: false, message: "Parse.hs is empty." };
+  const scope = scaffoldScope(year, day);
+  const existing = store.scaffoldFile(scope, "Parse.hs");
+  if (existing) {
+    const changed = existing.source !== source;
+    store.transaction(() => {
+      store.putScaffoldFile({
+        scope,
+        path: "Parse.hs",
+        role: "generated",
+        source,
+        ...(changed ? { edited: true } : {}),
+      });
+      rewriteExport(store, scope);
+    });
+    return { ok: true };
+  }
+  if (store.parser(year, day) === null) return { ok: false, message: "This day has no scaffold." };
+  store.putParser(year, day, source);
+  return { ok: true };
+}
+
 /** Parts the stored Solve.hs defines. Part 1 is present whenever the module has text. */
 export function solveParts(source: string): Part[] {
   const parts: Part[] = [];

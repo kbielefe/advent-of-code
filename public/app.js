@@ -666,7 +666,8 @@ function dayPage(doc, state, session, scaffold, running) {
 	} else {
 		if (heading) work.append(heading);
 		work.append(solveCard(doc, scaffold, session, part));
-		if (parserSource(scaffold) !== "") work.append(parserStrip(doc, parserSource(scaffold)));
+		const parser = parserText(scaffold, session);
+		if (parser !== "" || typeof session.parser === "string") work.append(parserStrip(doc, parser, running));
 	}
 	columns.append(rail, work);
 	return columns;
@@ -759,7 +760,7 @@ function showRun(doc, scaffold, session) {
 	const run = doc.getElementById("run");
 	if (!run) return null;
 	run.hidden = false;
-	run.disabled = running || parserSource(scaffold) === "" || source === "";
+	run.disabled = running || parserText(scaffold, session) === "" || source === "";
 	run.textContent = running ? "Compiling" : "Compile and run";
 	run.className = running ? "action is-working" : "action";
 	if (running) run.setAttribute?.("aria-busy", "true");
@@ -838,15 +839,32 @@ function parserSource(scaffold) {
 	return typeof scaffold?.parser === "string" ? scaffold.parser : "";
 }
 
-function parserStrip(doc, source) {
+function parserText(scaffold, session) {
+	if (typeof session.parser === "string") return session.parser;
+	return parserSource(scaffold);
+}
+
+function parserStrip(doc, source, running) {
 	const strip = doc.createElement("details");
 	strip.className = "parser-strip";
 	const summary = doc.createElement("summary");
-	summary.textContent = "Parser and types · read only";
-	const parser = doc.createElement("pre");
-	parser.id = "parser";
-	parser.innerHTML = highlightHaskell(source);
-	strip.append(summary, parser);
+	summary.textContent = "Parser and types";
+	const editor = doc.createElement("div");
+	editor.className = "parser-editor";
+	const highlight = doc.createElement("pre");
+	highlight.id = "parser-highlight";
+	highlight.className = "parser-highlight";
+	highlight.setAttribute?.("aria-hidden", "true");
+	highlight.innerHTML = `${highlightHaskell(source)}\n`;
+	const input = doc.createElement("textarea");
+	input.id = "parser";
+	input.className = "parser-input";
+	input.value = source;
+	input.readOnly = running === true;
+	input.spellcheck = false;
+	input.setAttribute?.("aria-label", "Parser and types");
+	editor.append(highlight, input);
+	strip.append(summary, editor);
 	return strip;
 }
 
@@ -1296,10 +1314,12 @@ function boot(doc) {
 	let busy = false;
 	let ticking = 0;
 	let saveTimer = 0;
+	let parseSaveTimer = 0;
 	const bench = {
 		part: 1,
 		stubs: {},
 		solve: null,
+		parser: null,
 		open: {},
 		results: {},
 		running: false,
@@ -1500,6 +1520,14 @@ function boot(doc) {
 			bench.scratchName = event.target.value;
 			return;
 		}
+		if (event.target?.id === "parser") {
+			if (bench.running) return;
+			bench.parser = event.target.value;
+			const parserHighlight = doc.getElementById("parser-highlight");
+			if (parserHighlight) parserHighlight.innerHTML = `${highlightHaskell(event.target.value)}\n`;
+			scheduleParseSave(event.target.value);
+			return;
+		}
 		if (event.target?.id !== "stub" || bench.running) return;
 		if (typeof state?.scaffold?.solve === "string") bench.solve = event.target.value;
 		else bench.stubs[bench.part] = event.target.value;
@@ -1512,8 +1540,9 @@ function boot(doc) {
 	doc.getElementById("panel").addEventListener(
 		"scroll",
 		(event) => {
-			if (event.target?.id !== "stub") return;
-			const highlight = doc.getElementById("stub-highlight");
+			const highlightId = event.target?.id === "stub" ? "stub-highlight" : event.target?.id === "parser" ? "parser-highlight" : "";
+			if (highlightId === "") return;
+			const highlight = doc.getElementById(highlightId);
 			if (!highlight) return;
 			highlight.scrollTop = event.target.scrollTop;
 			highlight.scrollLeft = event.target.scrollLeft;
@@ -1587,6 +1616,7 @@ function boot(doc) {
 			part: bench.part,
 			stubs: bench.stubs,
 			solve: bench.solve,
+			parser: bench.parser,
 			open: bench.open,
 			results: bench.results,
 			picked: bench.picked,
@@ -1936,13 +1966,24 @@ function boot(doc) {
 					}
 					if (name === "solve" || name === "parser" || name === "tests") {
 						const previous = state?.scaffold?.solve;
+						const previousParser = state?.scaffold?.parser;
 						void refresh().then(() => {
 							if (generation !== scaffoldGen) return;
-							if (name !== "solve" || typeof previous !== "string") return;
-							if (bench.solve === previous && state?.scaffold?.solve !== previous) {
+							let replaced = false;
+							if (name === "solve" && typeof previous === "string" && bench.solve === previous && state?.scaffold?.solve !== previous) {
 								bench.solve = null;
-								render(doc, state, session());
+								replaced = true;
 							}
+							if (
+								name === "parser" &&
+								typeof previousParser === "string" &&
+								bench.parser === previousParser &&
+								state?.scaffold?.parser !== previousParser
+							) {
+								bench.parser = null;
+								replaced = true;
+							}
+							if (replaced) render(doc, state, session());
 						});
 					}
 				},
@@ -1995,6 +2036,26 @@ function boot(doc) {
 		}
 	}
 
+	function scheduleParseSave(source) {
+		window.clearTimeout(parseSaveTimer);
+		parseSaveTimer = window.setTimeout(() => {
+			void postJson("/api/scaffold/parse", { year: state.year, day: state.day, source }).then((result) => {
+				if (scaffolding) return;
+				const notice = doc.getElementById("notice");
+				if (!result.ok && !bench.running) {
+					notice.dataset.hold = "save";
+					notice.classList.remove("quiet");
+					notice.textContent = result.message ?? "Parse.hs was not saved.";
+					return;
+				}
+				if (result.ok && notice.dataset.hold === "save") {
+					notice.dataset.hold = "";
+					notice.textContent = "";
+				}
+			});
+		}, 400);
+	}
+
 	function scheduleSolveSave(source) {
 		window.clearTimeout(saveTimer);
 		saveTimer = window.setTimeout(() => {
@@ -2037,11 +2098,13 @@ function boot(doc) {
 	async function startRun() {
 		if (bench.running || !state?.scaffold) return;
 		window.clearTimeout(saveTimer);
+		window.clearTimeout(parseSaveTimer);
 		const part = bench.part;
 		const shared = typeof state.scaffold.solve === "string";
 		const source = shared
 			? (typeof bench.solve === "string" ? bench.solve : state.scaffold.solve)
 			: (bench.stubs[part] ?? "");
+		const parser = typeof bench.parser === "string" ? bench.parser : (state.scaffold.parser ?? "");
 		const fixtures = (state.scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 		const picked = caseSelection(bench.picked[part], fixtures, state.input != null);
 		const selected = casesToRun(fixtures, bench.picked[part], state.input != null);
@@ -2067,6 +2130,7 @@ function boot(doc) {
 							year: state.year,
 							day: state.day,
 							part,
+							parser,
 							...(shared ? { source } : { stub: source }),
 						}),
 					execute: async (wasm, input) => runStdin(wasmBytes(wasm), input),
@@ -2116,6 +2180,7 @@ function boot(doc) {
 			const parts = state.scaffold?.parts ?? [];
 			bench.part = parts.some((part) => part.part === 1) ? 1 : (parts[0]?.part ?? 1);
 			bench.stubs = Object.fromEntries(parts.map((part) => [part.part, part.stub]));
+			bench.parser = null;
 			if (typeof bench.solve !== "string") bench.solve = null;
 			bench.open = {};
 			bench.results = {};

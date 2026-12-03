@@ -582,7 +582,9 @@ describe("workshop page", () => {
 		expect(find(page, "no-scaffold")).toBeUndefined();
 		expect(find(page, "stub")?.tag).toBe("textarea");
 		expect(find(page, "stub")?.value).toContain("part1 _ = 0");
-		expect(find(page, "parser")?.innerHTML).toContain("Parse");
+		expect(find(page, "parser")?.tag).toBe("textarea");
+		expect(find(page, "parser")?.value).toContain("Parse");
+		expect(find(page, "parser-highlight")?.innerHTML).toContain("Parse");
 		expect(page.getElementById("run")?.hidden).toBe(false);
 		expect(page.getElementById("run")?.disabled).toBe(false);
 		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
@@ -613,15 +615,19 @@ describe("workshop page", () => {
 		expect(find(page, "stub")).toBeUndefined();
 	});
 
-	test("a scaffolded day shows the read-only parser, the stub, and part 2 inert", () => {
+	test("a scaffolded day shows the parser editor, the stub, and part 2 inert", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
 		expect(page.getElementById("run")?.hidden).toBe(false);
 		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
 		expect(find(page, "no-scaffold")).toBeUndefined();
-		expect(find(page, "parser")?.tag).toBe("pre");
-		expect(find(page, "parser")?.innerHTML).toContain("Input");
-		expect(find(page, "parser")?.innerHTML).toContain('class="kw"');
+		expect(find(page, "parser")?.tag).toBe("textarea");
+		expect(find(page, "parser")?.value).toContain("Input");
+		expect(find(page, "parser")?.readOnly).toBe(false);
+		expect(find(page, "parser")?.getAttribute("aria-label")).toBe("Parser and types");
+		expect(find(page, "parser-highlight")?.innerHTML).toContain("Input");
+		expect(find(page, "parser-highlight")?.innerHTML).toContain('class="kw"');
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Parser and types")).toBe(true);
 		const stub = find(page, "stub");
 		expect(stub?.tag).toBe("textarea");
 		expect(stub?.value).toContain("part1 _ = 0");
@@ -644,6 +650,11 @@ describe("workshop page", () => {
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
 		expect(find(page, "parser")?.style.height).toBe("320px");
 		expect(walk(page.getElementById("panel")).find((node) => node.className === "parser-strip")?.open).toBe(true);
+		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold }, {
+			parser: "module Parse where\ntype Input = String\n",
+		});
+		expect(find(page, "parser")?.value).toContain("String");
+		expect(find(page, "parser")?.style.height).toBe("320px");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
 		expect(find(page, "copy-answer")).toBeUndefined();
@@ -880,6 +891,7 @@ describe("workshop page", () => {
 		expect(page.getElementById("next")?.disabled).toBe(true);
 		expect(page.getElementById("run")?.disabled).toBe(true);
 		expect(find(page, "stub")?.readOnly).toBe(true);
+		expect(find(page, "parser")?.readOnly).toBe(true);
 		expect(find(page, "part-1")?.disabled).toBe(true);
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "tab-code")?.disabled).toBe(true);
@@ -896,6 +908,7 @@ describe("workshop page", () => {
 		expect(find(page, "run-stdout")?.textContent).toBe("");
 		expect(find(page, "run-stderr")?.textContent).toBe("parse error");
 		expect(find(page, "stub")?.readOnly).toBe(false);
+		expect(find(page, "parser")?.readOnly).toBe(false);
 		render(page, { ...unlocked, scaffold }, {
 			view: "cases",
 			part: 1,

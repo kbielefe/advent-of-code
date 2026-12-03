@@ -306,9 +306,9 @@ describe("workshop server", () => {
 	});
 
 	test("a Solve.hs run compiles the source on screen", async () => {
-		const seen: Array<{ binding?: string; stub: string }> = [];
+		const seen: Array<{ binding?: string; stub: string; parser: string }> = [];
 		const compile: BenchCompile = async (input) => {
-			seen.push({ binding: input.binding, stub: input.stub });
+			seen.push({ binding: input.binding, stub: input.stub, parser: input.parser });
 			return { ok: true, wasm: Buffer.from("wasm") };
 		};
 		const http = recorder();
@@ -343,8 +343,8 @@ describe("workshop server", () => {
 					body: { ok: true, wasm: Buffer.from("wasm").toString("base64") },
 				});
 				expect(seen).toEqual([
-					{ binding: "part1", stub: source },
-					{ binding: "part2", stub: source },
+					{ binding: "part1", stub: source, parser: "module Parse where\nparse = id\n" },
+					{ binding: "part2", stub: source, parser: "module Parse where\nparse = id\n" },
 				]);
 				store.putScaffoldFixture({
 					scope: "2025/3",
@@ -358,7 +358,20 @@ describe("workshop server", () => {
 					status: 200,
 					body: { ok: true },
 				});
-				expect(seen[2]).toEqual({ binding: "part1", stub: source });
+				expect(seen[2]).toEqual({ binding: "part1", stub: source, parser: "module Parse where\nparse = id\n" });
+				const nextParser = "module DayParse where\nparse = lines\n";
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source, parser: nextParser })).toMatchObject({
+					status: 200,
+					body: { ok: true },
+				});
+				expect(seen[3]).toEqual({ binding: "part1", stub: source, parser: nextParser });
+				expect(store.scaffoldFile("2025/3", "Parse.hs")).toMatchObject({ source: nextParser, edited: true });
+				expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain("import qualified DayParse as DayParse");
+				expect(await post(base, "/api/run", { year: 2025, day: 3, part: 1, source, parser: " " })).toEqual({
+					status: 200,
+					body: { ok: false, reason: "compile", output: "Parse.hs is empty." },
+				});
+				expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toBe(nextParser);
 				const day = await get(base, "/api/day?year=2025&day=3");
 				expect(day.scaffold).toMatchObject({
 					fixtures: [{ part: 1, name: "from 11", call: "rotate 11 (R 8)", expected: "19" }],
@@ -1050,6 +1063,19 @@ describe("workshop server", () => {
 			expect(exported).toContain('foreign export ccall "part1"');
 			expect(exported).not.toContain('foreign export ccall "part2"');
 			expect(exported).not.toContain('foreign export ccall "answer"');
+
+			const parsed = "module DayParse where\nparse = read\n";
+			expect(await post(base, "/api/scaffold/parse", { year: 2025, day: 3, source: parsed })).toEqual({
+				status: 200,
+				body: { ok: true },
+			});
+			expect(store.scaffoldFile("2025/3", "Parse.hs")).toMatchObject({ source: parsed, edited: true });
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain("import qualified DayParse as DayParse");
+			expect(await post(base, "/api/scaffold/parse", { year: 2025, day: 3, source: " " })).toEqual({
+				status: 200,
+				body: { ok: false, message: "Parse.hs is empty." },
+			});
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toBe(parsed);
 		});
 	});
 

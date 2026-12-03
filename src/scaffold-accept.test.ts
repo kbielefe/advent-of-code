@@ -9,6 +9,7 @@ import {
 	proposalFromModel,
 	appendPart2,
 	part2Binding,
+	saveParse,
 	saveSolve,
 	scaffoldPicture,
 	scaffoldStages,
@@ -146,6 +147,37 @@ describe("scaffold accept", () => {
 			});
 			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
 			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toBe(beforeExport);
+
+			expect(saveParse(store, 2025, 3, "  ")).toEqual({ ok: false, message: "Parse.hs is empty." });
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toContain("human");
+			const parsed = "module DayParse where\nparse = id\n";
+			expect(saveParse(store, 2025, 3, parsed)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Parse.hs")).toMatchObject({
+				source: parsed,
+				edited: true,
+				role: "generated",
+			});
+			expect(store.scaffoldFile("2025/3", "Export.hs")?.source).toContain("import qualified DayParse as DayParse");
+			expect(saveParse(store, 2025, 3, parsed)).toEqual({ ok: true });
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.edited).toBe(true);
+			writeScaffoldStage(store, 2025, 3, "parser", {
+				files: [{ path: "Parse.hs", source: "module Parse where\nmodel again\n" }],
+				fixtures: [],
+				picture: null,
+			});
+			expect(store.scaffoldFile("2025/3", "Parse.hs")?.source).toBe(parsed);
+		});
+	});
+
+	test("saves a parser row when the day still uses per-part stubs", () => {
+		withStore((store) => {
+			expect(saveParse(store, 2025, 4, "module Parse where\n")).toEqual({
+				ok: false,
+				message: "This day has no scaffold.",
+			});
+			store.putParser(2025, 4, "module Parse where\nparse = id\n");
+			expect(saveParse(store, 2025, 4, "module Parse where\nparse = lines\n")).toEqual({ ok: true });
+			expect(store.parser(2025, 4)).toBe("module Parse where\nparse = lines\n");
 		});
 	});
 

@@ -8,6 +8,7 @@ import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadR
 import { adjacent, defaultDay, isEventDay } from "./events";
 import {
   puzzleText,
+  saveParse,
   saveSolve,
   scaffoldPart2,
   scaffoldPicture,
@@ -212,6 +213,14 @@ async function handle(
           sendJson(res, 200, { ok: false, reason: "compile", output: saved.message });
           return;
         }
+        const postedParser = field(body, "parser");
+        if (typeof postedParser === "string") {
+          const savedParser = saveParse(store, when.year, when.day, postedParser);
+          if (!savedParser.ok) {
+            sendJson(res, 200, { ok: false, reason: "compile", output: savedParser.message });
+            return;
+          }
+        }
         parser = store.scaffoldFile(scope, "Parse.hs")?.source ?? "";
         source = posted;
       } else {
@@ -222,6 +231,14 @@ async function handle(
           return;
         }
         store.putStub(when.year, when.day, part, posted);
+        const postedParser = field(body, "parser");
+        if (typeof postedParser === "string") {
+          const savedParser = saveParse(store, when.year, when.day, postedParser);
+          if (!savedParser.ok) {
+            sendJson(res, 200, { ok: false, reason: "compile", output: savedParser.message });
+            return;
+          }
+        }
         parser = store.parser(when.year, when.day) ?? "";
         source = posted;
       }
@@ -271,6 +288,14 @@ async function handle(
     const source = field(body, "source");
     if (typeof source !== "string") throw new Error("Solve.hs must be text.");
     sendJson(res, 200, saveSolve(store, when.year, when.day, source));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/scaffold/parse") {
+    const body = await readJson(req, MAX_SOURCE);
+    const when = bodyDay(body);
+    const source = field(body, "source");
+    if (typeof source !== "string") throw new Error("Parse.hs must be text.");
+    sendJson(res, 200, saveParse(store, when.year, when.day, source));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {

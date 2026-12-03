@@ -48,7 +48,7 @@ The only adventofcode.com requests are GET of a day's page, at most once per par
 
 The host installs Podman and builds the repo's GHC wasm image. It does not install ghc-wasm-meta, Nix, GHCup, or a `~/.ghc-wasm` toolchain. Compiling a day mounts the source and writes the wasm artifact. The browser runs that artifact.
 
-On a scaffolded day, the working surface is one day. Karl edits `part1` and `part2`, with syntax highlighting. The parser, the types, and the generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The public site is a separate static tree in `docs/`.
+On a scaffolded day, the working surface is one day. Karl edits `Solve.hs` and the parser and types, with syntax highlighting. The generated fixtures are visible there and are not editable there. Run is explicit. The editor stays locked until that compile and the fixture run finish, so the result matches the code on screen. When the fixtures pass, the same surface shows the answer for the cached official input, ready to copy. The public site is a separate static tree in `docs/`.
 
 Private leaderboards are out of scope.
 

@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS fixtures (
   PRIMARY KEY (year, day, part, name)
 ) STRICT;
 
--- The read-only parser and types for a day. The bench does not edit this row.
+-- Parser and types for a day that still uses per-part stubs. The workshop can replace this row.
 CREATE TABLE IF NOT EXISTS parsers (
   year INTEGER NOT NULL,
   day INTEGER NOT NULL,
