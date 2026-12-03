@@ -66,7 +66,7 @@ describe("publish site", () => {
 
       expect(calls).toEqual(["part1", "part2"]);
       expect(catalog.days).toEqual([
-        { year: 2025, day: 1, title: "Widgets", parts: [1, 2], picture: "2025/1/picture.jpg" },
+        { year: 2025, day: 1, title: "Widgets", parts: [1, 2], picture: "2025/1/picture.jpg", viz: null },
       ]);
       expect(readFileSync(join(out, "2025/1/Solve.hs"), "utf8")).toContain("part1 _ = 0");
       expect(readFileSync(join(out, "2025/1/Parse.hs"), "utf8")).toContain("module Parse where");
@@ -80,6 +80,50 @@ describe("publish site", () => {
       const tree = readFileSync(join(out, "catalog.json"), "utf8");
       expect(tree).not.toContain("draw");
       expect(() => readFileSync(join(out, "2025/1/Draw.js"))).toThrow();
+      expect(readFileSync(join(out, "catalog.json"), "utf8")).not.toContain("viz.js");
+    });
+  });
+
+  test("a hand-written visualization is copied, and one that quotes an input is refused", () => {
+    withStore((store, dir) => {
+      store.putPage({
+        year: 2025,
+        day: 1,
+        part: 1,
+        text: `<article class="day-desc"><h2>--- Day 1: Widgets ---</h2><p>${sentence}</p></article>`,
+        fetchedAt,
+      });
+      store.putOfficialInput(2025, 1, `${"9".repeat(50)}\n`);
+      store.putGeneratedScaffoldFile("2025/1", "Parse.hs", "module Parse where\nparse = id\n");
+      store.putScaffoldFile({ scope: "2025/1", path: "Solve.hs", role: "human", source: "module Solve where\npart1 _ = 0\n" });
+      const vizDir = join(dir, "viz");
+      mkdirSync(join(vizDir, "2025"), { recursive: true });
+      writeFileSync(join(vizDir, "2025/1.js"), `export function mount() {}\n// ${"9".repeat(50)}\n`);
+      const out = join(dir, "docs");
+      expect(() =>
+        publishSite({
+          store,
+          outDir: out,
+          siteDir: scaffoldSite(dir),
+          sharedDir: scaffoldShared(dir),
+          wasiDir: scaffoldWasi(dir),
+          vizDir,
+          compile: () => ({ ok: true, wasm: Buffer.from("wasm") }),
+        }),
+      ).toThrow(/Refused to publish/);
+
+      writeFileSync(join(vizDir, "2025/1.js"), "export function mount(root) { root.textContent = 'walk' }\n");
+      const catalog = publishSite({
+        store,
+        outDir: out,
+        siteDir: scaffoldSite(dir),
+        sharedDir: scaffoldShared(dir),
+        wasiDir: scaffoldWasi(dir),
+        vizDir,
+        compile: () => ({ ok: true, wasm: Buffer.from("wasm") }),
+      });
+      expect(catalog.days[0]?.viz).toBe("2025/1/viz.js");
+      expect(readFileSync(join(out, "2025/1/viz.js"), "utf8")).toContain("mount");
     });
   });
 

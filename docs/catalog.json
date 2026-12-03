@@ -8,7 +8,8 @@
         1,
         2
       ],
-      "picture": "2025/1/picture.jpg"
+      "picture": "2025/1/picture.jpg",
+      "viz": null
     },
     {
       "year": 2026,
@@ -18,7 +19,8 @@
         1,
         2
       ],
-      "picture": "2026/1/picture.jpg"
+      "picture": "2026/1/picture.jpg",
+      "viz": null
     },
     {
       "year": 2026,
@@ -28,7 +30,8 @@
         1,
         2
       ],
-      "picture": "2026/2/picture.jpg"
+      "picture": "2026/2/picture.jpg",
+      "viz": "2026/2/viz.js"
     }
   ]
 }

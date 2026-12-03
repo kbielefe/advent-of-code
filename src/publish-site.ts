@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { compileBench, type BenchBinding, type CompileOutcome } from "./bench";
 import { partArticle } from "./puzzle-html";
 import { openStore, type Picture, type Store } from "./store";
+import { defaultVizDir, publishedVizPath, vizModuleName } from "./viz-hook";
 
 /** A pasted or chosen input longer than this is refused on the page. */
 export const INPUT_LIMIT = 1_000_000;
@@ -28,6 +29,8 @@ export type CatalogDay = {
   title: string;
   parts: (1 | 2)[];
   picture: string | null;
+  /** Published path of a hand-written visualization, or null when that day has none. */
+  viz: string | null;
 };
 
 export type Catalog = { days: CatalogDay[] };
@@ -120,12 +123,15 @@ export function publishSite(options: {
   sharedDir: string;
   wasiDir: string;
   compile?: CompilePart;
+  /** Directory of hand-written `viz/<year>/<day>.js` modules. */
+  vizDir?: string;
 }): Catalog {
   const outDir = resolve(options.outDir);
   if (outDir === "/" || outDir === resolve(".")) {
     throw new Error("Refusing to replace that directory.");
   }
   const compile = options.compile ?? ((parser, solve, binding) => compileBench(parser, solve, undefined, binding));
+  const vizDir = options.vizDir ?? defaultVizDir;
   const days = publishableDays(options.store);
   const titles = days.map((day) => day.title).filter((title) => title.length > 0);
   const snippets = privateSnippets(options.store, titles);
@@ -135,15 +141,19 @@ export function publishSite(options: {
   for (const day of days) {
     const folder = `${day.year}/${day.day}`;
     const pictureName = day.picture ? pictureFileName(day.picture.mediaType) : null;
+    const vizName = vizModuleName(day.year, day.day);
+    const vizPath = publishedVizPath(day.year, day.day, vizDir);
     catalog.days.push({
       year: day.year,
       day: day.day,
       title: day.title,
       parts: day.parts.map((part) => part.part),
       picture: pictureName ? `${folder}/${pictureName}` : null,
+      viz: vizPath,
     });
     built.push(textFile(`${folder}/Solve.hs`, day.solve));
     built.push(textFile(`${folder}/Parse.hs`, day.parser));
+    if (vizName && vizPath) built.push(textFile(vizPath, readFileSync(join(vizDir, vizName), "utf8")));
     if (day.picture && pictureName) {
       built.push({ path: `${folder}/${pictureName}`, bytes: day.picture.bytes, text: null });
     }

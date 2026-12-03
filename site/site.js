@@ -79,6 +79,7 @@ export async function boot(doc, location = globalThis.location, history = global
 	const catalog = await response.json();
 	const view = viewFromLocation(catalog, location);
 	let paintGen = 0;
+	let stopViz = () => {};
 	const paint = async () => {
 		const generation = ++paintGen;
 		const day = currentDay(catalog, view);
@@ -98,7 +99,9 @@ export async function boot(doc, location = globalThis.location, history = global
 			}
 		}
 		if (generation !== paintGen) return;
+		stopViz();
 		render(doc, catalog, view);
+		stopViz = mountVisualization(doc, currentDay(catalog, view), view);
 		const params = new URLSearchParams(location.search);
 		const shown = currentDay(catalog, view);
 		if (shown && history?.replaceState) {
@@ -136,7 +139,18 @@ export async function boot(doc, location = globalThis.location, history = global
 	doc.getElementById("panel")?.addEventListener("click", (event) => {
 		const target = event.target;
 		if (target?.closest?.("#picture-magnify")) openPictureBox(doc);
+		if (target?.closest?.("#paste-input")) {
+			view.pasteOpen = view.pasteOpen !== true;
+			void paint().then(() => {
+				if (view.pasteOpen) doc.getElementById("input-text")?.focus?.();
+			});
+			return;
+		}
 		if (target?.closest?.("#run")) void runSelected(doc, catalog, view, paint);
+	});
+	doc.getElementById("panel")?.addEventListener("toggle", (event) => {
+		if (event.target?.id !== "viz") return;
+		view.vizOpen = event.target.open === true;
 	});
 	doc.getElementById("panel")?.addEventListener("change", async (event) => {
 		const target = event.target;
@@ -246,32 +260,87 @@ function work(doc, day, view) {
 		heading.textContent = day.title;
 		column.append(heading);
 	}
-	const label = doc.createElement("div");
-	label.className = "site-input-label";
-	const name = doc.createElement("span");
-	name.textContent = "Input";
-	const file = doc.createElement("input");
-	file.id = "input-file";
-	file.className = "site-file";
-	file.type = "file";
-	file.disabled = view.running === true;
-	file.setAttribute("aria-label", "Choose a file");
-	label.append(name, file);
-	const input = doc.createElement("textarea");
-	input.id = "input-text";
-	input.className = "site-input";
-	input.value = typeof view.input === "string" ? view.input : "";
-	input.spellcheck = false;
-	input.disabled = view.running === true;
-	input.setAttribute("aria-label", "Input");
+	if (typeof day.viz === "string" && day.viz.length > 0) column.append(vizFold(doc, day, view));
+	const source = doc.createElement("div");
+	source.className = "source-stack";
+	source.append(solveListing(doc, day), parserListing(doc, day), runButton(doc, day, view));
+	column.append(source, resultBand(doc, day, view));
+	return column;
+}
+
+function vizFold(doc, day, view) {
+	const fold = doc.createElement("details");
+	fold.id = "viz";
+	fold.className = "viz-fold";
+	fold.open = view.vizOpen === true;
+	const summary = doc.createElement("summary");
+	summary.textContent = "Visualization";
+	const root = doc.createElement("div");
+	root.id = "viz-root";
+	root.dataset.src = day.viz;
+	fold.append(summary, root);
+	return fold;
+}
+
+function runButton(doc, day, view) {
 	const run = doc.createElement("button");
 	run.id = "run";
 	run.type = "button";
 	run.className = view.running ? "action is-working" : "action";
 	run.textContent = view.running ? "Running" : "Run";
 	run.disabled = view.running === true || selectedFromView(day, view).length === 0;
-	column.append(label, input, run, answers(doc, day, view), solveListing(doc, day), parserListing(doc, day), outputWindow(doc, view));
-	return column;
+	return run;
+}
+
+function resultBand(doc, day, view) {
+	const band = doc.createElement("div");
+	band.className = "run-result";
+	band.append(inputControls(doc, view), outputWindow(doc, view));
+	const answers = answerList(doc, day, view);
+	if (answers) band.append(answers);
+	return band;
+}
+
+function inputControls(doc, view) {
+	const block = doc.createElement("div");
+	block.className = "input-block";
+	const bar = doc.createElement("div");
+	bar.className = "input-bar";
+	const name = doc.createElement("span");
+	name.className = "site-input-label";
+	name.textContent = "Input";
+	const actions = doc.createElement("div");
+	actions.className = "input-actions";
+	const browse = doc.createElement("label");
+	browse.className = "file-button";
+	const browseText = doc.createElement("span");
+	browseText.textContent = "Browse";
+	const file = doc.createElement("input");
+	file.id = "input-file";
+	file.className = "file-input";
+	file.type = "file";
+	file.disabled = view.running === true;
+	file.setAttribute("aria-label", "Choose a file");
+	browse.append(browseText, file);
+	const paste = doc.createElement("button");
+	paste.id = "paste-input";
+	paste.type = "button";
+	paste.className = "paste-toggle";
+	paste.textContent = "Paste";
+	paste.disabled = view.running === true;
+	paste.setAttribute("aria-expanded", view.pasteOpen === true ? "true" : "false");
+	actions.append(browse, paste);
+	bar.append(name, actions);
+	const input = doc.createElement("textarea");
+	input.id = "input-text";
+	input.className = "site-input";
+	input.value = typeof view.input === "string" ? view.input : "";
+	input.spellcheck = false;
+	input.disabled = view.running === true;
+	input.hidden = view.pasteOpen !== true;
+	input.setAttribute("aria-label", "Input");
+	block.append(bar, input);
+	return block;
 }
 
 function picture(doc, day) {
@@ -297,7 +366,7 @@ function picture(doc, day) {
 	return block;
 }
 
-function answers(doc, day, view) {
+function answerList(doc, day, view) {
 	const list = doc.createElement("div");
 	list.id = "answers";
 	list.className = "answers";
@@ -316,7 +385,7 @@ function answers(doc, day, view) {
 		block.append(heading, value);
 		list.append(block);
 	}
-	return list;
+	return list.children.length > 0 ? list : null;
 }
 
 function solveListing(doc, day) {
@@ -383,7 +452,42 @@ function viewFromLocation(catalog, location) {
 	const year = Number(params.get("year"));
 	const day = Number(params.get("day"));
 	const known = (catalog.days ?? []).some((entry) => entry.year === year && entry.day === day);
-	return { year: known ? year : undefined, day: known ? day : undefined, input: "", picked: {}, answers: {}, notice: "", running: false };
+	return {
+		year: known ? year : undefined,
+		day: known ? day : undefined,
+		input: "",
+		picked: {},
+		answers: {},
+		notice: "",
+		running: false,
+		pasteOpen: false,
+		vizOpen: false,
+	};
+}
+
+/** Load a published visualization into `#viz-root`. Returns a function that stops it. */
+export function mountVisualization(doc, day, view) {
+	const root = doc.getElementById("viz-root");
+	if (!root || typeof day?.viz !== "string" || day.viz.length === 0) return () => {};
+	const token = {};
+	root.token = token;
+	let stop = () => {};
+	const input = typeof view?.input === "string" ? view.input : "";
+	const parts = selectedFromView(day, view ?? {});
+	void import(/* @vite-ignore */ `./${day.viz}`)
+		.then((mod) => {
+			if (root.token !== token) return;
+			const result = mod.mount?.(root, { input, parts });
+			if (typeof result === "function") stop = result;
+		})
+		.catch(() => {
+			if (root.token !== token) return;
+			root.textContent = "The visualization did not start.";
+		});
+	return () => {
+		root.token = null;
+		stop();
+	};
 }
 
 function pictureBoxImage(doc, box) {

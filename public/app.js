@@ -344,6 +344,7 @@ export function render(doc, state, session = {}) {
 	next.dataset.day = state.next ? String(state.next.day) : "";
 
 	const scaffold = !state.locked && state.scaffold ? state.scaffold : null;
+	doc.getElementById("viz-root")?.stop?.();
 	parkRun(doc);
 	const run = doc.getElementById("run");
 	if (run) {
@@ -373,6 +374,7 @@ export function render(doc, state, session = {}) {
 		panel.append(dayPage(doc, state, session, scaffold, running));
 		restoreParserChrome(panel, keptParser);
 		restoreHoogle(doc, hoogle);
+		if (typeof window !== "undefined") void startVisualization(doc, state, session);
 	}
 
 	if (session.keepNotice !== true) {
@@ -646,8 +648,9 @@ function dayPage(doc, state, session, scaffold, running) {
 	}
 
 	const part = selectedPart(scaffold, session);
-	const view = session.view === "cases" ? "cases" : "code";
-	rail.append(railMenu(doc, scaffold, part, view, running));
+	const hasViz = typeof state.visualization === "string" && state.visualization.length > 0;
+	const view = editorView(session, hasViz);
+	rail.append(railMenu(doc, scaffold, part, view, running, hasViz));
 	rail.append(hoogleSearch(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
@@ -657,6 +660,9 @@ function dayPage(doc, state, session, scaffold, running) {
 	rail.append(actions);
 	if (view === "cases") {
 		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
+	} else if (view === "viz") {
+		if (heading) work.append(heading);
+		work.append(vizPane(doc, state, part));
 	} else {
 		if (heading) work.append(heading);
 		work.append(solveCard(doc, scaffold, session, part));
@@ -1169,10 +1175,22 @@ function selectedPart(scaffold, session) {
 	return listed[0]?.part ?? 1;
 }
 
-function railMenu(doc, scaffold, part, view, running) {
+function editorView(session, hasViz) {
+	if (session.view === "cases") return "cases";
+	if (session.view === "viz" && hasViz) return "viz";
+	return "code";
+}
+
+function viewName(tab) {
+	if (tab === "test") return "cases";
+	if (tab === "viz") return "viz";
+	return "part";
+}
+
+function railMenu(doc, scaffold, part, view, running, hasViz) {
 	const menu = doc.createElement("div");
 	menu.className = "rail-menu";
-	menu.append(partChoices(doc, scaffold, part, running), viewTabs(doc, view, running));
+	menu.append(partChoices(doc, scaffold, part, running), viewTabs(doc, view, running, hasViz));
 	return menu;
 }
 
@@ -1204,19 +1222,34 @@ function partChoice(doc, part, selected, scaffolded, running) {
 	return label;
 }
 
-function viewTabs(doc, view, running) {
+function viewTabs(doc, view, running, hasViz) {
 	const tabs = doc.createElement("div");
 	tabs.className = "view-tabs";
 	tabs.setAttribute?.("role", "tablist");
 	tabs.setAttribute?.("aria-label", "Editor");
-	tabs.append(viewTab(doc, "code", "Code", view !== "cases", running), viewTab(doc, "test", "Test", view === "cases", running));
+	tabs.append(viewTab(doc, "code", "Code", view === "code", running), viewTab(doc, "test", "Test", view === "cases", running));
+	if (hasViz) tabs.append(viewTab(doc, "viz", "Visualization", view === "viz", running));
 	return tabs;
 }
+
+function vizPane(doc, state, part) {
+	const section = doc.createElement("section");
+	section.className = "viz-stage";
+	section.setAttribute?.("aria-label", "Visualization");
+	const root = doc.createElement("div");
+	root.id = "viz-root";
+	root.dataset.src = state.visualization;
+	root.dataset.part = String(part);
+	section.append(root);
+	return section;
+}
+
+const TAB_IDS = { code: "tab-code", test: "tab-test", viz: "tab-viz" };
 
 function viewTab(doc, view, label, selected, running) {
 	const button = doc.createElement("button");
 	button.type = "button";
-	button.id = view === "code" ? "tab-code" : "tab-test";
+	button.id = TAB_IDS[view];
 	button.dataset.view = view;
 	button.textContent = label;
 	button.disabled = running;
@@ -1224,6 +1257,29 @@ function viewTab(doc, view, label, selected, running) {
 	button.setAttribute?.("aria-selected", selected ? "true" : "false");
 	button.tabIndex = selected ? 0 : -1;
 	return button;
+}
+
+async function startVisualization(doc, state, session) {
+	const root = doc.getElementById("viz-root");
+	const src = state?.visualization;
+	if (!root || typeof src !== "string" || src.length === 0) return;
+	const token = {};
+	root.token = token;
+	try {
+		const mod = await import(src);
+		if (root.token !== token) return;
+		const input = typeof state.input === "string" ? state.input : "";
+		const part = session?.part === 2 ? 2 : 1;
+		const stop = mod.mount?.(root, { input, parts: [part] });
+		if (root.token !== token) {
+			if (typeof stop === "function") stop();
+			return;
+		}
+		if (typeof stop === "function") root.stop = stop;
+	} catch {
+		if (root.token !== token) return;
+		root.textContent = "The visualization did not start.";
+	}
 }
 
 function parkRun(doc) {
@@ -1298,10 +1354,14 @@ function boot(doc) {
 		if (!tab || bench.running) return;
 		const dir = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
 		if (dir === 0) return;
+		const tabs = typeof tab.parentElement?.querySelectorAll === "function" ? [...tab.parentElement.querySelectorAll("[data-view]")] : [];
+		if (tabs.length === 0) return;
 		event.preventDefault();
-		bench.view = tab.dataset.view === "code" ? "cases" : "part";
+		const index = tabs.indexOf(tab);
+		const next = tabs[(index + dir + tabs.length) % tabs.length];
+		bench.view = viewName(next.dataset.view);
 		render(doc, state, session());
-		doc.getElementById(bench.view === "cases" ? "tab-test" : "tab-code")?.focus?.();
+		doc.getElementById(next.id)?.focus?.();
 	});
 
 	doc.getElementById("panel").addEventListener("click", (event) => {
@@ -1362,12 +1422,12 @@ function boot(doc) {
 		const viewTab = event.target.closest?.("[data-view]");
 		if (viewTab) {
 			if (viewTab.disabled || bench.running) return;
-			const next = viewTab.dataset.view === "test" ? "cases" : "part";
+			const next = viewName(viewTab.dataset.view);
 			if (bench.view !== next) {
 				bench.view = next;
 				render(doc, state, session());
 			}
-			doc.getElementById(bench.view === "cases" ? "tab-test" : "tab-code")?.focus?.();
+			doc.getElementById(viewTab.id)?.focus?.();
 			return;
 		}
 		const button = event.target.closest?.("[data-target]");

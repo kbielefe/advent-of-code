@@ -994,6 +994,14 @@ a.puzzle-title:hover {
 	cursor: not-allowed;
 }
 
+.viz-stage {
+	min-width: 0;
+}
+
+#viz-root {
+	min-width: 0;
+}
+
 .bench {
 	display: grid;
 	grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.9fr);

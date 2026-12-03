@@ -41,6 +41,8 @@ On a day whose page is already stored, Scaffold asks the model. Parser, tests, a
 
 `npm run pages` rebuilds `docs/` from `advent.db`. It compiles each published day with the Podman image, so the image has to exist on this machine. GitHub Pages can serve the `docs/` folder from `master`. The site does not contact adventofcode.com. It shows the puzzle title, links to that day's page, and runs the wasm on an input the visitor pastes or chooses. Puzzle prose, inputs, examples, and fixtures are not in that folder.
 
+A visualization is optional and hand-written. Put it at `viz/<year>/<day>.js` and export `mount(root, { input, parts })`. `mount` may return a function that stops timers. The workshop shows it as a tab after Code and Test. The published page puts it in a disclosure under the title. A day without that file has neither. The scaffold does not write it.
+
 ## Telemetry
 
 `npm start` exports traces, metrics, and logs to the local Alloy OTLP receiver. The default endpoint is `http://127.0.0.1:4318` with `http/protobuf`. A gitignored `.env` can set the standard `OTEL_*` variables. `OTEL_SDK_DISABLED=true` turns export off. Alloy forwards the traces to the local MLflow Default experiment. The app does not send them to MLflow, and it does not set an experiment header. Span names start with `workshop`.

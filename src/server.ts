@@ -23,6 +23,7 @@ import { partArticle } from "./puzzle-html";
 import { listScratches, removeScratch, saveScratch } from "./scratch-http";
 import { scaffoldScope, type Guess, type Part, type Store } from "./store";
 import { withSpan } from "./telemetry";
+import { defaultVizDir, visualizationUrl } from "./viz-hook";
 
 const MAX_BODY = 4096;
 const MAX_SOURCE = 1_000_000;
@@ -78,6 +79,8 @@ export type DayState = {
   prev: { year: number; day: number } | null;
   next: { year: number; day: number } | null;
   throttle: { remainingMs: number; retryAt: string; timeLeft: string } | null;
+  /** Workshop URL of a hand-written visualization, or null when that day has none. */
+  visualization: string | null;
 };
 
 export type ScaffoldView = {
@@ -108,6 +111,8 @@ export type AppOptions = {
   imagine?: ImagineImage;
   /** Used when `imagine` is omitted and a key is stored. Built per picture request. */
   imagineFromKey?: (apiKey: string) => ImagineImage;
+  /** Directory of hand-written `viz/<year>/<day>.js` modules. */
+  vizDir?: string;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -116,6 +121,7 @@ export function createApp(options: AppOptions): Server {
   const publicDir = options.publicDir ?? fileURLToPath(new URL("../public/", import.meta.url));
   const wasiDir = fileURLToPath(new URL("../node_modules/@bjorn3/browser_wasi_shim/dist/", import.meta.url));
   const answerWasm = fileURLToPath(new URL("../haskell/answer/Answer.wasm", import.meta.url));
+  const vizDir = options.vizDir ?? defaultVizDir;
   const compile: BenchCompile =
     options.compile ??
     (async (input) => compileBench(input.parser, input.stub, undefined, input.binding ?? "part1"));
@@ -125,7 +131,7 @@ export function createApp(options: AppOptions): Server {
   const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, vizDir, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -152,6 +158,7 @@ async function handle(
   publicDir: string,
   wasiDir: string,
   answerWasm: string,
+  vizDir: string,
   compile: BenchCompile,
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
@@ -162,7 +169,7 @@ async function handle(
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (req.method === "GET" && url.pathname === "/api/day") {
-    sendJson(res, 200, dayState(store, now(), queryDay(url, now())));
+    sendJson(res, 200, dayState(store, now(), queryDay(url, now()), vizDir));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/stub") {
@@ -345,6 +352,11 @@ async function handle(
     await sendFile(res, answerWasm, "");
     return;
   }
+  const vizName = vizRequestName(url.pathname);
+  if (req.method === "GET" && vizName) {
+    await sendFile(res, vizDir, vizName);
+    return;
+  }
   if (req.method === "GET" && STATIC[url.pathname]) {
     await sendFile(res, publicDir, STATIC[url.pathname]);
     return;
@@ -352,7 +364,7 @@ async function handle(
   sendJson(res, 404, { ok: false, message: "Not found." });
 }
 
-export function dayState(store: Store, now: Date, when: { year: number; day: number }): DayState {
+export function dayState(store: Store, now: Date, when: { year: number; day: number }, vizDir = defaultVizDir): DayState {
   if (!isEventDay(when.year, when.day)) {
     throw new Error("That day is not in a listed event.");
   }
@@ -389,7 +401,18 @@ export function dayState(store: Store, now: Date, when: { year: number; day: num
     prev: adjacent(when.year, when.day, -1),
     next: adjacent(when.year, when.day, 1),
     throttle: nextRequestWait(store.retryAt(), now),
+    visualization: visualizationUrl(when.year, when.day, vizDir),
   };
+}
+
+/** `2026/2.js` for `/viz/2026/2.js`. Anything else is not a visualization. */
+export function vizRequestName(pathname: string): string | null {
+  const match = /^\/viz\/(\d{4})\/(\d{1,2})\.js$/.exec(pathname);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const day = Number(match[2]);
+  if (day < 1 || day > 25) return null;
+  return `${year}/${day}.js`;
 }
 
 async function download(

@@ -27,8 +27,17 @@ describe("static day page", () => {
     expect(shown(page, "part-1")?.checked).toBe(true);
     expect(shown(page, "part-2")?.checked).toBe(true);
     expect(shown(page, "input-file")?.type).toBe("file");
+    expect(shown(page, "input-file")?.getAttribute("aria-label")).toBe("Choose a file");
+    expect(shown(page, "paste-input")?.textContent).toBe("Paste");
+    expect(shown(page, "paste-input")?.getAttribute("aria-expanded")).toBe("false");
     expect(shown(page, "input-text")?.value).toBe("");
+    expect(shown(page, "input-text")?.hidden).toBe(true);
     expect(shown(page, "run")?.disabled).toBe(false);
+    const work = walk(page.getElementById("panel")).find((node) => node.className === "day-work");
+    expect(work?.children.map((node) => node.className)).toEqual(["puzzle-title", "source-stack", "run-result"]);
+    expect(work?.children[1]?.children.map((node) => node.id || node.className)).toEqual(["stub-card", "parser-strip", "run"]);
+    expect(work?.children[2]?.children.map((node) => node.id || node.className)).toEqual(["input-block", "run-output"]);
+    expect(shown(page, "viz")).toBeNull();
     expect(shown(page, "scenario-picture")?.alt).toBe("Picture for December 3");
     expect(shown(page, "scenario-picture")?.src).toBe("2025/3/picture.jpg");
     expect(shown(page, "picture-magnify")?.getAttribute("aria-label")).toBe("Enlarge the picture");
@@ -68,7 +77,11 @@ describe("static day page", () => {
     render(page, { days: [day] }, { picked: { 1: false, 2: false }, input: "1\n2\n" });
     expect(shown(page, "run")?.disabled).toBe(true);
     expect(shown(page, "input-text")?.value).toBe("1\n2\n");
+    expect(shown(page, "input-text")?.hidden).toBe(true);
     expect(selectedParts(page.getElementById("panel"))).toEqual([]);
+    render(page, { days: [day] }, { pasteOpen: true, input: "1\n2\n", picked: { 1: false, 2: false } });
+    expect(shown(page, "input-text")?.hidden).toBe(false);
+    expect(shown(page, "paste-input")?.getAttribute("aria-expanded")).toBe("true");
     const box = { dataset: { part: "2" }, checked: true, children: { length: 0 } };
     const label = { children: { 0: box, length: 1 } };
     expect(selectedParts({ children: { 0: label, length: 1 } })).toEqual([2]);
@@ -82,6 +95,18 @@ describe("static day page", () => {
     expect(shown(page, "answer-1")?.textContent).toBe("4\n");
     expect(shown(page, "answer-2")).toBeNull();
     expect(shown(page, "run-stderr")?.textContent).toBe("trapped");
+    const result = walk(page.getElementById("panel")).find((node) => node.className === "run-result");
+    expect(result?.children.map((node) => node.id || node.className)).toEqual(["input-block", "run-output", "answers"]);
+
+    const withViz = { ...day, viz: "2026/2/viz.js" };
+    render(page, { days: [withViz] }, { vizOpen: true });
+    const folded = shown(page, "viz");
+    expect(folded?.open).toBe(true);
+    expect(folded?.children[0]?.textContent).toBe("Visualization");
+    const titled = walk(page.getElementById("panel")).find((node) => node.className === "day-work");
+    expect(titled?.children[0]?.id).toBe("puzzle-title");
+    expect(titled?.children[1]?.id).toBe("viz");
+    expect(shown(page, "viz-root")?.dataset.src).toBe("2026/2/viz.js");
 
     render(page, { days: [{ ...day, picture: null, parts: [1] }] });
     expect(shown(page, "scenario-picture")).toBeNull();
@@ -117,6 +142,7 @@ type Node = {
   src: string;
   innerHTML: string;
   open: boolean;
+  hidden: boolean;
   dataset: Record<string, string>;
   children: Node[];
   attrs: Record<string, string>;
@@ -146,6 +172,7 @@ function fakeDocument() {
       src: "",
       innerHTML: "",
       open: false,
+      hidden: false,
       dataset: {},
       children: [] as Node[],
       attrs: {} as Record<string, string>,

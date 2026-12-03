@@ -1033,6 +1033,7 @@ describe("workshop page", () => {
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
 		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "tab-viz")).toBeUndefined();
 		expect(fixtures(page)).toEqual([]);
 		const hoogle = rail?.children[2] as Node & { action: string; method: string; target: string; rel: string };
 		expect(hoogle?.action).toBe("https://hoogle.haskell.org/");
@@ -1061,6 +1062,17 @@ describe("workshop page", () => {
 		expect(find(page, "run-output")?.open).toBeFalsy();
 		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(false);
 		expect(find(page, "tab-drawing")).toBeUndefined();
+		expect(find(page, "tab-viz")).toBeUndefined();
+
+		render(page, { ...day, visualization: "/viz/2026/2.js" }, { view: "viz", part: 1 });
+		const tabs = walk(page.getElementById("panel")).find((node) => node.className === "view-tabs");
+		expect(tabs?.children.map((node) => node.textContent)).toEqual(["Code", "Test", "Visualization"]);
+		expect(find(page, "tab-viz")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "viz-root")?.dataset.src).toBe("/viz/2026/2.js");
+		expect(find(page, "viz-root")?.dataset.part).toBe("1");
+		expect(find(page, "stub")).toBeUndefined();
+		expect(page.getElementById("run")?.hidden).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(false);
 
 		render(page, day, { view: "cases" });
@@ -1545,6 +1557,8 @@ type Node = {
 	indeterminate?: boolean;
 	alt: string;
 	src: string;
+	href?: string;
+	target?: string;
 	children: Node[];
 	attrs: Record<string, string>;
 	append: (...nodes: Node[]) => void;

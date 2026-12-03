@@ -206,6 +206,16 @@ describe("workshop server", () => {
 			expect(await shim.text()).toContain("WASI");
 			expect((await fetch(`${base}/wasi/../package.json`)).status).toBe(404);
 			expect((await fetch(`${base}/wasi/not-a-module.js`)).status).toBe(404);
+			const viz = await fetch(`${base}/viz/2026/2.js`);
+			expect(viz.status).toBe(200);
+			expect(viz.headers.get("content-type")).toContain("javascript");
+			expect(await viz.text()).toContain("export function mount");
+			expect((await fetch(`${base}/viz/2026/3.js`)).status).toBe(404);
+			expect((await fetch(`${base}/viz/2026/../server.ts`)).status).toBe(404);
+			const shown = await get(base, "/api/day?year=2026&day=2");
+			expect(shown.visualization).toBe("/viz/2026/2.js");
+			const bare = await get(base, "/api/day?year=2026&day=3");
+			expect(bare.visualization).toBeNull();
 
 			ensureAnswerWasm();
 			const wasm = await fetch(`${base}/answer.wasm`);
