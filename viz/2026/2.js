@@ -63,7 +63,7 @@ export function mount(root, sample = {}) {
 		if (trip.program.length === 0) {
 			const empty = document.createElement("p");
 			empty.className = "walk-empty";
-			empty.textContent = "There is nothing to walk yet.";
+			empty.textContent = "There is nothing to walk yet. Browse or paste input below.";
 			stage.append(empty);
 			return;
 		}
