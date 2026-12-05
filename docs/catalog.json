@@ -54,6 +54,17 @@
       ],
       "picture": "2026/4/picture.jpg",
       "viz": null
+    },
+    {
+      "year": 2026,
+      "day": 5,
+      "title": "Rhythmic Factory",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2026/5/picture.jpg",
+      "viz": null
     }
   ]
 }

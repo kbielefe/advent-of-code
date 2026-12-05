@@ -1,12 +1,17 @@
 module Solve where
 
 import Parse
-import Data.IntSet (IntSet, delete, empty, insert, member, elems, difference, fromList)
-import Debug.Trace
 import Numeric (showOct)
+import Data.Sequence (Seq (..), (><))
+import qualified Data.Sequence as Seq
+import Data.IntSet (IntSet)
 import qualified Data.IntSet as IntSet
 
-press :: Int -> Button -> Int
+type Display = Int
+type Depth = Int
+type Queue = Seq (Depth, Display)
+
+press :: Display -> Button -> Display
 press 0 (Append x) = x
 press d (Append x) = d*10+x
 press d (Mul x) = d*x
@@ -16,21 +21,27 @@ press d Oct = read $ showOct d []
 press 0 Bksp = 0
 press d Bksp = d `div` 10
 
-dfs :: (Int -> IntSet) -> Int -> Int -> IntSet -> IntSet
-dfs getNeighbors maxDepth current visited =
-    IntSet.foldl' visitNeighbor visited unvisitedNeighbors where
-        unvisitedNeighbors = difference (getNeighbors current) visited
-        visitNeighbor visited neighbor = if maxDepth == 0 then visited else
-            dfs getNeighbors (maxDepth - 1) neighbor $ insert neighbor visited
+bfs :: (Display -> IntSet) -> Maybe Depth -> Queue -> IntSet -> IntSet
+bfs getNeighbors maxDepth queue visited = case queue of
+    rest :|> (depth, display) -> bfs getNeighbors maxDepth newQueue newVisited where
+        newVisited = IntSet.insert display visited
+        newNeighborsQueue = fmap ((depth + 1) ,) $ Seq.fromList $ IntSet.elems newNeighbors
+        newNeighbors = IntSet.difference (getNeighbors display) newVisited
+        newQueue = if maybe True (depth <) maxDepth then newNeighborsQueue >< rest else rest
+    otherwise -> visited
 
-nextDisplays :: [Button] -> Int -> IntSet
-nextDisplays buttons display = delete display $ fromList $ map (press display) buttons
+clamp :: Display -> Button -> Display
+clamp x button = if result > 9999 then x else result where
+    result = press x button
 
-answer :: Int -> [Button] -> Int
-answer maxDepth buttons = sum $ elems $ dfs (nextDisplays buttons) maxDepth 0 empty
+nextDisplays :: [Button] -> Display -> IntSet
+nextDisplays buttons display = IntSet.delete display $ IntSet.fromList $ map (clamp display) buttons
+
+answer :: Maybe Depth -> [Button] -> Int
+answer maxDepth buttons = sum $ IntSet.elems $ bfs (nextDisplays buttons) maxDepth (Seq.singleton (0, 0)) IntSet.empty
 
 part1 :: [Button] -> Int
-part1 = answer 3
+part1 = answer (Just 3)
 
 part2 :: [Button] -> Int
-part2 _ = 0
+part2 = answer Nothing
