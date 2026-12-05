@@ -4,12 +4,14 @@ import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compileBench, prepareBench } from "./bench";
+import { isQuietWrite, readSource, sourcePath, watchDayFiles, writeDaySource, type DayFileName } from "./day-files";
+import { helperCalls } from "./helper-tests";
+import { isFixtureExpression, saveParse, saveSolve } from "./scaffold-accept";
 import { nextRequestWait, nodeTransport, PuzzleClient, unlocksAt, type DownloadResult, type HttpGet } from "./download";
 import { adjacent, defaultDay, isEventDay } from "./events";
+import { runStdin } from "../public/wasm-run.js";
 import {
   puzzleText,
-  saveParse,
-  saveSolve,
   scaffoldPart2,
   scaffoldPicture,
   scaffoldStages,
@@ -39,6 +41,7 @@ const STATIC: Record<string, string> = {
   "/haskell.js": "haskell.js",
   "/bench.js": "bench.js",
   "/guesses.js": "guesses.js",
+  "/tally.js": "tally.js",
   "/highlight.js": "highlight.js",
   "/scratch.js": "scratch.js",
   "/wasm-run.js": "wasm-run.js",
@@ -96,6 +99,7 @@ export type BenchCompile = (input: {
   parser: string;
   stub: string;
   binding?: "part1" | "part2";
+  calls?: string[];
 }) => Promise<{ ok: true; wasm: Buffer } | { ok: false; output: string }>;
 
 export type AppOptions = {
@@ -114,6 +118,8 @@ export type AppOptions = {
   imagineFromKey?: (apiKey: string) => ImagineImage;
   /** Directory of hand-written `viz/<year>/<day>.js` modules. */
   vizDir?: string;
+  /** Directory of `year/day/Solve.hs` and `Parse.hs`. When set, those files are the editor. */
+  daysRoot?: string;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -125,14 +131,51 @@ export function createApp(options: AppOptions): Server {
   const vizDir = options.vizDir ?? defaultVizDir;
   const compile: BenchCompile =
     options.compile ??
-    (async (input) => compileBench(input.parser, input.stub, undefined, input.binding ?? "part1"));
+    (async (input) => compileBench(input.parser, input.stub, undefined, input.binding ?? "part1", input.calls ?? []));
   const modelFromKey = options.modelFromKey ?? ((apiKey: string) => xaiModel({ apiKey, model: process.env.XAI_MODEL }));
   const imagineFromKey = options.imagineFromKey ?? ((apiKey: string) => xaiImagine({ apiKey }));
   let compiling = false;
   const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
+  const daysRoot = options.daysRoot ?? null;
+  const watchers = new Set<ServerResponse>();
+  const publishWatch = (event: { year: number; day: number; file: DayFileName; empty?: boolean }) => {
+    const data = `data: ${JSON.stringify(event)}\n\n`;
+    for (const watcher of watchers) watcher.write(data);
+  };
+  const openWatch = (req: IncomingMessage, res: ServerResponse) => {
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache",
+      connection: "keep-alive",
+    });
+    res.write(": ok\n\n");
+    watchers.add(res);
+    req.on("close", () => watchers.delete(res));
+  };
+  if (daysRoot) {
+    materializeDays(options.store, daysRoot);
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    watchDayFiles(daysRoot, (change) => {
+      const path = sourcePath(daysRoot, change.year, change.day, change.file);
+      if (isQuietWrite(path)) return;
+      const key = `${change.year}/${change.day}/${change.file}`;
+      const pending = timers.get(key);
+      if (pending) clearTimeout(pending);
+      timers.set(
+        key,
+        setTimeout(() => {
+          timers.delete(key);
+          const source = readSource(path);
+          const empty = source === null || source.trim() === "";
+          if (!empty && source !== null) adoptDayFile(options.store, change.year, change.day, change.file, source);
+          publishWatch({ ...change, empty });
+        }, 300),
+      );
+    });
+  }
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, vizDir, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, vizDir, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops, daysRoot, openWatch).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -167,8 +210,14 @@ async function handle(
   imagineFromKey: (apiKey: string) => ImagineImage,
   gate: () => { taken: boolean; release: () => void },
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
+  daysRoot: string | null,
+  openWatch: (req: IncomingMessage, res: ServerResponse) => void,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
+  if (req.method === "GET" && url.pathname === "/api/watch") {
+    openWatch(req, res);
+    return;
+  }
   if (req.method === "GET" && url.pathname === "/api/day") {
     sendJson(res, 200, dayState(store, now(), queryDay(url, now()), vizDir));
     return;
@@ -207,22 +256,28 @@ async function handle(
       const binding = part === 2 ? "part2" : "part1";
       if (solveFile) {
         const posted = field(body, "source");
-        if (typeof posted !== "string") throw new Error("Solve.hs must be text.");
-        const saved = saveSolve(store, when.year, when.day, posted);
-        if (!saved.ok) {
-          sendJson(res, 200, { ok: false, reason: "compile", output: saved.message });
-          return;
+        const diskSolve = daysRoot ? readSource(sourcePath(daysRoot, when.year, when.day, "Solve.hs")) : null;
+        source = diskSolve !== null ? diskSolve : typeof posted === "string" ? posted : solveFile.source;
+        if (source !== solveFile.source) {
+          const saved = saveSolve(store, when.year, when.day, source);
+          if (!saved.ok) {
+            sendJson(res, 200, { ok: false, reason: "compile", output: saved.message });
+            return;
+          }
         }
         const postedParser = field(body, "parser");
-        if (typeof postedParser === "string") {
-          const savedParser = saveParse(store, when.year, when.day, postedParser);
+        const diskParser = daysRoot ? readSource(sourcePath(daysRoot, when.year, when.day, "Parse.hs")) : null;
+        const storedParser = store.scaffoldFile(scope, "Parse.hs")?.source ?? "";
+        if (diskParser !== null) parser = diskParser;
+        else if (typeof postedParser === "string") parser = postedParser;
+        else parser = storedParser;
+        if (parser !== storedParser) {
+          const savedParser = saveParse(store, when.year, when.day, parser);
           if (!savedParser.ok) {
             sendJson(res, 200, { ok: false, reason: "compile", output: savedParser.message });
             return;
           }
         }
-        parser = store.scaffoldFile(scope, "Parse.hs")?.source ?? "";
-        source = posted;
       } else {
         const posted = field(body, "stub");
         if (typeof posted !== "string") throw new Error("The stub must be text.");
@@ -242,12 +297,13 @@ async function handle(
         parser = store.parser(when.year, when.day) ?? "";
         source = posted;
       }
-      const prepared = prepareBench(parser, source, binding);
+      const calls = readCalls(body);
+      const prepared = prepareBench(parser, source, binding, calls);
       if (!prepared.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: prepared.output });
         return;
       }
-      const compiled = await compile({ parser, stub: source, binding });
+      const compiled = await compile({ parser, stub: source, binding, calls });
       if (!compiled.ok) {
         sendJson(res, 200, { ok: false, reason: "compile", output: compiled.output });
         return;
@@ -258,9 +314,27 @@ async function handle(
     }
     return;
   }
+  if (req.method === "POST" && url.pathname === "/api/helpers") {
+    const held = gate();
+    if (!held.taken) {
+      sendJson(res, 200, { ok: false, reason: "busy" });
+      await readJson(req).catch(() => undefined);
+      return;
+    }
+    try {
+      const body = await readJson(req);
+      const when = bodyDay(body);
+      const part = field(body, "part");
+      if (part !== 1 && part !== 2) throw new Error("part must be 1 or 2");
+      sendJson(res, 200, await populateHelpers(store, compile, daysRoot, when.year, when.day, part));
+    } finally {
+      held.release();
+    }
+    return;
+  }
   if (req.method === "POST" && url.pathname === "/api/scaffold") {
     const body = await readJson(req, MAX_SOURCE);
-    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey, liveStops);
+    await serveScaffold(res, store, bodyDay(body), now(), model, modelFromKey, imagine, imagineFromKey, liveStops, daysRoot);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/picture") {
@@ -270,7 +344,7 @@ async function handle(
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/part2") {
     const body = await readJson(req);
-    await servePart2(res, store, bodyDay(body), now(), model, modelFromKey, liveStops);
+    await servePart2(res, store, bodyDay(body), now(), model, modelFromKey, liveStops, daysRoot);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/stop") {
@@ -287,7 +361,9 @@ async function handle(
     const when = bodyDay(body);
     const source = field(body, "source");
     if (typeof source !== "string") throw new Error("Solve.hs must be text.");
-    sendJson(res, 200, saveSolve(store, when.year, when.day, source));
+    const saved = saveSolve(store, when.year, when.day, source);
+    if (saved.ok) mirrorDay(store, daysRoot, when.year, when.day);
+    sendJson(res, 200, saved);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/scaffold/parse") {
@@ -295,7 +371,9 @@ async function handle(
     const when = bodyDay(body);
     const source = field(body, "source");
     if (typeof source !== "string") throw new Error("Parse.hs must be text.");
-    sendJson(res, 200, saveParse(store, when.year, when.day, source));
+    const saved = saveParse(store, when.year, when.day, source);
+    if (saved.ok) mirrorDay(store, daysRoot, when.year, when.day);
+    sendJson(res, 200, saved);
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/session") {
@@ -501,6 +579,7 @@ async function serveScaffold(
   imagine: ImagineImage | undefined,
   imagineFromKey: (apiKey: string) => ImagineImage,
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
+  daysRoot: string | null,
 ): Promise<void> {
   await withSpan("scaffold", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
     const finish = (outcome: string, message?: string) => {
@@ -549,6 +628,7 @@ async function serveScaffold(
           }
           try {
             writeScaffoldStage(store, when.year, when.day, stage.stage, stage.proposal);
+            mirrorDay(store, daysRoot, when.year, when.day);
           } catch (error) {
             const message = error instanceof Error ? error.message : "The scaffold was not stored.";
             write("stage", { ok: false, stage: stage.stage, message });
@@ -597,6 +677,7 @@ async function servePart2(
   model: ModelComplete | undefined,
   modelFromKey: (apiKey: string) => ModelComplete,
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
+  daysRoot: string | null,
 ): Promise<void> {
   await withSpan("scaffold.part2", { "aoc.year": when.year, "aoc.day": when.day }, async (span) => {
     const finish = (outcome: string, message?: string) => {
@@ -661,6 +742,7 @@ async function servePart2(
           }
           try {
             writePart2Stage(store, when.year, when.day, stage.stage, stage.proposal);
+            mirrorDay(store, daysRoot, when.year, when.day);
           } catch (error) {
             const message = error instanceof Error ? error.message : "The scaffold was not stored.";
             write("stage", { ok: false, stage: stage.stage, message });
@@ -921,6 +1003,129 @@ async function sendFile(res: ServerResponse, publicDir: string, name: string): P
     "x-content-type-options": "nosniff",
   });
   res.end(body);
+}
+
+function readCalls(body: unknown): string[] {
+  const value = field(body, "calls");
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("A fixture call must be one expression.");
+  return value.map((call) => {
+    if (!isFixtureExpression(typeof call === "string" ? call : "")) throw new Error("A fixture call must be one expression.");
+    return call;
+  });
+}
+
+function mirrorDay(store: Store, daysRoot: string | null, year: number, day: number): void {
+  if (!daysRoot) return;
+  const scope = scaffoldScope(year, day);
+  for (const file of ["Solve.hs", "Parse.hs"] as const) {
+    const stored = store.scaffoldFile(scope, file);
+    if (!stored) continue;
+    writeDaySource(sourcePath(daysRoot, year, day, file), stored.source);
+  }
+}
+
+function materializeDays(store: Store, daysRoot: string): void {
+  for (const scope of store.scaffoldScopes()) {
+    const match = /^(\d+)\/(\d+)$/.exec(scope);
+    if (!match?.[1] || !match[2]) continue;
+    const year = Number(match[1]);
+    const day = Number(match[2]);
+    for (const file of ["Solve.hs", "Parse.hs"] as const) {
+      const path = sourcePath(daysRoot, year, day, file);
+      const disk = readSource(path);
+      const stored = store.scaffoldFile(scope, file);
+      if (disk === null) {
+        if (stored) writeDaySource(path, stored.source);
+        continue;
+      }
+      if (stored && disk !== stored.source) adoptDayFile(store, year, day, file, disk);
+    }
+  }
+}
+
+function adoptDayFile(store: Store, year: number, day: number, file: DayFileName, source: string): void {
+  if (file === "Solve.hs") saveSolve(store, year, day, source);
+  else saveParse(store, year, day, source);
+}
+
+function daySource(store: Store, daysRoot: string | null, year: number, day: number, file: DayFileName): string | null {
+  if (daysRoot) {
+    const disk = readSource(sourcePath(daysRoot, year, day, file));
+    if (disk !== null) return disk;
+  }
+  return store.scaffoldFile(scaffoldScope(year, day), file)?.source ?? null;
+}
+
+async function populateHelpers(
+  store: Store,
+  compile: BenchCompile,
+  daysRoot: string | null,
+  year: number,
+  day: number,
+  part: Part,
+): Promise<
+  | { ok: true; added: { name: string; call: string; expected: string }[]; skipped: { call: string; message: string }[] }
+  | { ok: false; reason?: string; message?: string; output?: string }
+> {
+  const scope = scaffoldScope(year, day);
+  const solve = daySource(store, daysRoot, year, day, "Solve.hs");
+  const parser = daySource(store, daysRoot, year, day, "Parse.hs");
+  if (!solve || !parser) return { ok: false, message: "This day has no scaffold." };
+  const existing = store.scaffoldFixtures(scope).filter((fixture) => fixture.part === part);
+  const planned = helperCalls(
+    solve,
+    [parser],
+    existing.map((fixture) => fixture.call ?? "").filter((call) => call !== ""),
+  );
+  if (planned.length === 0) return { ok: true, added: [], skipped: [] };
+  const binding = part === 2 ? "part2" : "part1";
+  const usable = await compileCallable(compile, parser, solve, binding, planned.map((item) => item.call));
+  if (!usable.ok) return { ok: false, reason: "compile", output: usable.output };
+  const names = new Set(existing.map((fixture) => fixture.name));
+  const added: { name: string; call: string; expected: string }[] = [];
+  const skipped: { call: string; message: string }[] = [...usable.skipped];
+  for (let index = 0; index < usable.calls.length; index += 1) {
+    const call = usable.calls[index] ?? "";
+    const run = await runStdin(usable.wasm, `${index}\n`);
+    if (!run.ok) {
+      skipped.push({ call, message: run.stderr.trim() || "The helper did not run." });
+      continue;
+    }
+    let name = call;
+    while (names.has(name)) name = `${name} again`;
+    names.add(name);
+    const expected = run.stdout.trimEnd();
+    store.putScaffoldFixture({ scope, part, name, input: "", expected, call });
+    added.push({ name, call, expected });
+  }
+  return { ok: true, added, skipped };
+}
+
+async function compileCallable(
+  compile: BenchCompile,
+  parser: string,
+  solve: string,
+  binding: "part1" | "part2",
+  calls: string[],
+): Promise<
+  | { ok: true; wasm: Buffer; calls: string[]; skipped: { call: string; message: string }[] }
+  | { ok: false; output: string }
+> {
+  const batch = await compile({ parser, stub: solve, binding, calls });
+  if (batch.ok) return { ok: true, wasm: batch.wasm, calls, skipped: [] };
+  if (calls.length === 1) return { ok: false, output: batch.output };
+  const kept: string[] = [];
+  const skipped: { call: string; message: string }[] = [];
+  for (const call of calls) {
+    const one = await compile({ parser, stub: solve, binding, calls: [call] });
+    if (one.ok) kept.push(call);
+    else skipped.push({ call, message: one.output });
+  }
+  if (kept.length === 0) return { ok: false, output: batch.output };
+  const again = await compile({ parser, stub: solve, binding, calls: kept });
+  if (!again.ok) return { ok: false, output: again.output };
+  return { ok: true, wasm: again.wasm, calls: kept, skipped };
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

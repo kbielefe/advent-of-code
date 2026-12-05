@@ -244,7 +244,7 @@ export function writeScaffoldStage(
       return;
     }
     if (stage === "tests") {
-      store.replaceScaffoldFixtures(scope, proposal.fixtures);
+      store.replaceScaffoldFixtures(scope, fullExamples(proposal.fixtures));
       return;
     }
     if (proposal.picture === null) throw new Error("The picture was not stored.");
@@ -477,7 +477,7 @@ export function writePart2Stage(
       rewriteExport(store, scope);
       return;
     }
-    const part2 = proposal.fixtures.filter((fixture) => fixture.part === 2);
+    const part2 = fullExamples(proposal.fixtures.filter((fixture) => fixture.part === 2));
     if (part2.length === 0) return;
     const kept = store
       .scaffoldFixtures(scope)
@@ -663,6 +663,10 @@ function asFile(value: unknown): { path: ProposalPath; source: string } {
     throw new Error(`${record.path} is empty.`);
   }
   return { path: record.path, source: record.source };
+}
+
+function fullExamples<T extends { call?: string }>(fixtures: T[]): T[] {
+  return fixtures.filter((fixture) => !fixture.call);
 }
 
 const CALL_LIMIT = 400;

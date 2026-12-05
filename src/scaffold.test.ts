@@ -45,12 +45,10 @@ describe("scaffold prompt", () => {
 
 		const tests = stagePrompt("tests");
 		expect(tests).toContain("Stage: tests");
-		expect(tests).toContain("An empty array is allowed when the puzzle states no example and no intermediate result.");
-		expect(tests).toContain("same `fixtures` array");
-		expect(tests).toContain("Add a boundary the stated rule determines");
-		expect(tests).toContain('"call"');
-		expect(tests).toContain("A call is not required to exist in `Solve.hs`.");
-		expect(tests).toContain("do not put that function in `Solve.hs`");
+		expect(tests).toContain("An empty array is allowed when the puzzle states no example.");
+		expect(tests).toContain("Do not write an intermediate example.");
+		expect(tests).toContain("Do not write a `call`.");
+		expect(tests).not.toContain("A call is not required to exist in `Solve.hs`.");
 		expect(tests).not.toContain("Stage: solve");
 		expect(tests).not.toContain("Stage: parser");
 		expect(tests).not.toContain("Stage: picture");

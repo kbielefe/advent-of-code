@@ -164,7 +164,7 @@ describe("local store", () => {
       const db = new DatabaseSync(file);
       try {
         const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
-        expect(version.user_version).toBe(9);
+        expect(version.user_version).toBe(10);
       } finally {
         db.close();
       }
@@ -430,6 +430,49 @@ describe("local store", () => {
           { scope: "2025/3", part: 1, name: "example", input: "1", expected: "0" },
           { scope: "2025/3", part: 1, name: "from 11", input: "", expected: "19", call: "rotate 11 (R 8)" },
         ]);
+      });
+    });
+  });
+
+  test("drops intermediate fixtures stored before helper tests", () => {
+    withFile((file) => {
+      const created = new DatabaseSync(file);
+      created.exec(`
+        PRAGMA user_version = 9;
+        CREATE TABLE scaffold_fixtures (
+          scope TEXT NOT NULL,
+          part INTEGER NOT NULL,
+          name TEXT NOT NULL,
+          input TEXT NOT NULL,
+          expected TEXT NOT NULL,
+          call TEXT NOT NULL DEFAULT '',
+          PRIMARY KEY (scope, part, name)
+        ) STRICT;
+      `);
+      created
+        .prepare("INSERT INTO scaffold_fixtures (scope, part, name, input, expected, call) VALUES ('2025/3', 1, 'example', '1', '0', '')")
+        .run();
+      created
+        .prepare(
+          "INSERT INTO scaffold_fixtures (scope, part, name, input, expected, call) VALUES ('2025/3', 1, 'from 11', '', '19', 'rotate 11 (R 8)')",
+        )
+        .run();
+      created.close();
+      write(file, (store) => {
+        expect(store.scaffoldFixtures("2025/3")).toEqual([
+          { scope: "2025/3", part: 1, name: "example", input: "1", expected: "0" },
+        ]);
+        store.putScaffoldFixture({
+          scope: "2025/3",
+          part: 1,
+          name: "landed 0",
+          input: "",
+          expected: "0",
+          call: "landed 0",
+        });
+      });
+      read(file, (store) => {
+        expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example", "landed 0"]);
       });
     });
   });

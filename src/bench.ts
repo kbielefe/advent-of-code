@@ -18,7 +18,12 @@ export type BenchBinding = "part1" | "part2" | "answer";
 export type CommandResult = { status: number | null; stdout: string; stderr: string };
 
 /** Turn the stored parser and one stub into files haskell/compile can mount together. */
-export function prepareBench(parser: string, stub: string, binding: BenchBinding = "part1"): PreparedBench {
+export function prepareBench(
+  parser: string,
+  stub: string,
+  binding: BenchBinding = "part1",
+  calls: string[] = [],
+): PreparedBench {
   if (!isBenchBinding(binding)) return { ok: false, output: "The bench binding is part1, part2, or answer." };
   if (parser.trim() === "") return { ok: false, output: "This day has no parser." };
   if (stub.trim() === "") return { ok: false, output: "The stub is empty." };
@@ -40,7 +45,13 @@ export function prepareBench(parser: string, stub: string, binding: BenchBinding
     files: [
       { path: modulePath(parserModule.name), source: parserModule.source },
       { path: modulePath(stubModule.name), source: stubModule.source },
-      { path: "Main.hs", source: driverSource(parserModule.name, stubModule.name, binding) },
+      {
+        path: "Main.hs",
+        source:
+          calls.length > 0
+            ? switchedDriver(parserModule.name, stubModule.name, binding, calls)
+            : driverSource(parserModule.name, stubModule.name, binding),
+      },
     ],
   };
 }
@@ -54,9 +65,10 @@ export function compileBench(
   stub: string,
   compile?: (file: string) => CommandResult,
   binding: BenchBinding = "part1",
+  calls: string[] = [],
 ): CompileOutcome {
   const run = compile ?? podmanCompile;
-  const prepared = prepareBench(parser, stub, binding);
+  const prepared = prepareBench(parser, stub, binding, calls);
   if (!prepared.ok) return prepared;
 
   const dir = mkdtempSync(join(tmpdir(), "aoc-bench-"));
@@ -111,6 +123,59 @@ main = do
   source <- getContents
   putStr (render (BenchStub.${binding} (BenchParser.parse source)))
 `;
+}
+
+/**
+ * One wasm for the part and for helper calls.
+ * Stdin is `part` plus the input, or the call's index alone.
+ * A helper result is `show`.
+ */
+export function switchedDriver(
+  parserModule: string,
+  stubModule: string,
+  binding: BenchBinding = "part1",
+  calls: string[] = [],
+): string {
+  if (!isBenchBinding(binding)) throw new Error("The bench binding is part1, part2, or answer.");
+  const arms = calls
+    .map((call, index) => `    "${index}" -> putStr (show (${qualifyCall(call)}))`)
+    .join("\n");
+  return `{-# LANGUAGE FlexibleInstances #-}
+module Main where
+
+import qualified ${parserModule} as BenchParser
+import qualified ${stubModule} as BenchStub
+
+class Render a where
+  render :: a -> String
+
+instance Render Int where
+  render = show
+
+instance Render Integer where
+  render = show
+
+instance Render Bool where
+  render = show
+
+-- A String answer is copied as itself. show would add quotes.
+instance Render [Char] where
+  render = id
+
+main :: IO ()
+main = do
+  which <- getLine
+  case which of
+    "part" -> do
+      source <- getContents
+      putStr (render (BenchStub.${binding} (BenchParser.parse source)))
+${arms}
+    other -> fail ("unknown case " <> other)
+`;
+}
+
+function qualifyCall(call: string): string {
+  return call.replace(/^([a-z_][A-Za-z0-9_']*)/, "BenchStub.$1");
 }
 
 function isBenchBinding(binding: string): binding is BenchBinding {

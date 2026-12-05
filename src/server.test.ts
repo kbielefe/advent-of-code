@@ -232,6 +232,7 @@ describe("workshop server", () => {
 		await withServer(UNLOCK, http.get, async ({ base }) => {
 			const html = await fetch(`${base}/`).then((response) => response.text());
 			expect(html).toContain('rel="icon" href="/favicon.svg"');
+			expect(html).toContain('class="repo-link" href="https://github.com/kbielefe/advent-of-code"');
 			expect(html).toContain('id="run"');
 			expect(html).toContain('id="session-dialog"');
 			expect(html).toContain('id="key-dialog"');

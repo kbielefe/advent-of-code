@@ -1,6 +1,7 @@
 import { loadEnv } from "./env";
 import { setupTelemetry } from "./otel";
 import { createApp } from "./server";
+import { fileURLToPath } from "node:url";
 import { databaseFileName, openStore } from "./store";
 
 loadEnv();
@@ -20,6 +21,7 @@ const store = openStore(databaseFileName);
 const server = createApp({
   store,
   now: clock(),
+  daysRoot: fileURLToPath(new URL("../haskell/days/", import.meta.url)),
 });
 server.listen(port, "127.0.0.1", () => {
   console.log(`Workshop at http://127.0.0.1:${port}`);

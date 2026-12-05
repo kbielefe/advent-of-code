@@ -580,15 +580,12 @@ describe("workshop page", () => {
 			{ scaffolding: true },
 		);
 		expect(find(page, "no-scaffold")).toBeUndefined();
-		expect(find(page, "stub")?.tag).toBe("textarea");
-		expect(find(page, "stub")?.value).toContain("part1 _ = 0");
-		expect(find(page, "parser")?.tag).toBe("textarea");
-		expect(find(page, "parser")?.value).toContain("Parse");
-		expect(find(page, "parser-highlight")?.innerHTML).toContain("Parse");
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "parser")).toBeUndefined();
+		expect(walk(find(page, "source-path") ?? null).some((node) => node.textContent === "haskell/days/2025/3")).toBe(true);
 		expect(page.getElementById("run")?.hidden).toBe(false);
 		expect(page.getElementById("run")?.disabled).toBe(false);
 		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Solve.hs")).toBe(true);
 		expect(find(page, "run-output")?.tag).toBe("details");
 		expect(find(page, "run-output")?.open).toBeFalsy();
 
@@ -615,50 +612,33 @@ describe("workshop page", () => {
 		expect(find(page, "stub")).toBeUndefined();
 	});
 
-	test("a scaffolded day shows the parser editor, the stub, and part 2 inert", () => {
+	test("a scaffolded day shows the tests, the title, and part 2 inert", () => {
 		const page = fakeDocument();
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
 		expect(page.getElementById("run")?.hidden).toBe(false);
 		expect(page.getElementById("run")?.textContent).toBe("Compile and run");
 		expect(find(page, "no-scaffold")).toBeUndefined();
-		expect(find(page, "parser")?.tag).toBe("textarea");
-		expect(find(page, "parser")?.value).toContain("Input");
-		expect(find(page, "parser")?.readOnly).toBe(false);
-		expect(find(page, "parser")?.getAttribute("aria-label")).toBe("Parser and types");
-		expect(find(page, "parser-highlight")?.innerHTML).toContain("Input");
-		expect(find(page, "parser-highlight")?.innerHTML).toContain('class="kw"');
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Parser and types")).toBe(true);
-		const stub = find(page, "stub");
-		expect(stub?.tag).toBe("textarea");
-		expect(stub?.value).toContain("part1 _ = 0");
-		expect(stub?.readOnly).toBe(false);
+		expect(find(page, "parser")).toBeUndefined();
+		expect(find(page, "stub")).toBeUndefined();
+		expect(walk(find(page, "source-path") ?? null).some((node) => node.textContent === "haskell/days/2025/3")).toBe(true);
+		expect(find(page, "official-status")?.textContent).toBe("Not run");
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "part-1")?.disabled).toBe(false);
 		expect(find(page, "part-1")?.checked).toBe(true);
-		expect(find(page, "tab-code")?.textContent).toBe("Code");
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-code")).toBeUndefined();
 		expect(find(page, "tab-test")?.textContent).toBe("Test");
-		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
-		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(fixtures(page)).toEqual(["small", "edge"]);
+		expect(find(page, "run-output")?.open).toBeFalsy();
 
-		const parser = find(page, "parser");
-		const strip = walk(page.getElementById("panel")).find((node) => node.className === "parser-strip");
-		expect(parser).toBeDefined();
-		expect(strip).toBeDefined();
-		parser!.style.height = "320px";
-		strip!.open = true;
+		const output = find(page, "run-output");
+		expect(output).toBeDefined();
+		output!.open = true;
 		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold });
-		expect(find(page, "parser")?.style.height).toBe("320px");
-		expect(walk(page.getElementById("panel")).find((node) => node.className === "parser-strip")?.open).toBe(true);
-		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold }, {
-			parser: "module Parse where\ntype Input = String\n",
-		});
-		expect(find(page, "parser")?.value).toContain("String");
-		expect(find(page, "parser")?.style.height).toBe("320px");
+		expect(find(page, "run-output")?.open).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent.includes("<article>hidden</article>"))).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
 		expect(find(page, "copy-answer")).toBeUndefined();
-		render(page, { ...unlocked, part1: "<article>hidden</article>", canDownloadPart1: false, scaffold }, { view: "cases" });
 		expect(fixtures(page)).toEqual(["small", "edge"]);
 	});
 
@@ -685,7 +665,7 @@ describe("workshop page", () => {
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "part-html")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "description")).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Count the widgets."))).toBe(false);
-		expect(find(page, "official-input")).toBeUndefined();
+		expect(find(page, "official-input")?.textContent).toBe("1\n2\n3\n");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Your input · 3 lines")).toBe(false);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(find(page, "picture-redo")?.className).toBe("rail-item");
@@ -701,9 +681,10 @@ describe("workshop page", () => {
 		render(page, day, { part: 2 });
 		expect(find(page, "part-2")?.checked).toBe(true);
 		expect(find(page, "part-1")?.checked).toBe(false);
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
-		expect(fixtures(page)).toEqual([]);
-		expect(find(page, "stub")?.tag).toBe("textarea");
+		expect(find(page, "tab-code")).toBeUndefined();
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(fixtures(page)).toEqual(["later"]);
+		expect(find(page, "stub")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.innerHTML?.includes("Part two."))).toBe(false);
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "day-cases")).toBe(false);
 		render(page, day, { part: 2, view: "cases" });
@@ -774,7 +755,7 @@ describe("workshop page", () => {
 		expect(find(page, "part-2")?.checked).toBe(false);
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "tab-code")).toBeUndefined();
 		expect(targets(page)).toEqual(["page:2"]);
 		expect(find(page, "part2-scaffold")).toBeUndefined();
 		expect(fixtures(page)).toEqual(["small", "edge"]);
@@ -785,10 +766,10 @@ describe("workshop page", () => {
 		expect(page.getElementById("run")?.hidden).toBe(false);
 
 		render(page, day);
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
-		expect(find(page, "stub")?.tag).toBe("textarea");
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "stub")).toBeUndefined();
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
-		expect(fixtures(page)).toEqual([]);
+		expect(fixtures(page)).toEqual(["small", "edge"]);
 		expect(find(page, "part-2")?.disabled).toBe(true);
 	});
 
@@ -812,7 +793,7 @@ describe("workshop page", () => {
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "part-1")?.checked).toBe(true);
 		expect(fixtures(page)).toEqual(["small", "edge"]);
-		expect(find(page, "tab-code")?.disabled).toBe(false);
+		expect(find(page, "tab-code")).toBeUndefined();
 		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
 
 		render(page, day, { view: "cases", scaffolding: true });
@@ -858,10 +839,10 @@ describe("workshop page", () => {
 		expect(find(page, "part2-scaffold")).toBeUndefined();
 
 		render(page, { ...day, input: "9\n", canDownloadInput: false }, { part: 2 });
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
 		expect(find(page, "part-2")?.checked).toBe(true);
-		expect(fixtures(page)).toEqual([]);
-		expect(find(page, "stub")?.value).toContain("part2 _ = 1");
+		expect(fixtures(page)).toEqual(["later"]);
+		expect(find(page, "stub")).toBeUndefined();
 
 		render(
 			page,
@@ -890,11 +871,11 @@ describe("workshop page", () => {
 		expect(page.getElementById("prev")?.disabled).toBe(true);
 		expect(page.getElementById("next")?.disabled).toBe(true);
 		expect(page.getElementById("run")?.disabled).toBe(true);
-		expect(find(page, "stub")?.readOnly).toBe(true);
-		expect(find(page, "parser")?.readOnly).toBe(true);
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "parser")).toBeUndefined();
 		expect(find(page, "part-1")?.disabled).toBe(true);
 		expect(find(page, "part-2")?.disabled).toBe(true);
-		expect(find(page, "tab-code")?.disabled).toBe(true);
+		expect(find(page, "tab-code")).toBeUndefined();
 		expect(find(page, "tab-test")?.disabled).toBe(true);
 
 		render(page, { ...unlocked, scaffold }, {
@@ -907,8 +888,15 @@ describe("workshop page", () => {
 		expect(find(page, "run-output")?.open).toBeFalsy();
 		expect(find(page, "run-stdout")?.textContent).toBe("");
 		expect(find(page, "run-stderr")?.textContent).toBe("parse error");
-		expect(find(page, "stub")?.readOnly).toBe(false);
-		expect(find(page, "parser")?.readOnly).toBe(false);
+		expect(find(page, "stub")).toBeUndefined();
+		expect(find(page, "parser")).toBeUndefined();
+		const kept = find(page, "run-output");
+		kept!.open = true;
+		render(page, { ...unlocked, scaffold }, {
+			part: 1,
+			results: { 1: { reason: "compile", output: "parse error", stdout: "kept", stderr: "nope", fixtures: [], open: null, answer: null } },
+		});
+		expect(find(page, "run-output")?.open).toBe(true);
 		render(page, { ...unlocked, scaffold }, {
 			view: "cases",
 			part: 1,
@@ -1014,9 +1002,8 @@ describe("workshop page", () => {
 			},
 		);
 		expect(find(page, "official-input")?.textContent).toBe("1\n2\n3\n");
-		expect(find(page, "scratch-body")?.value).toBe("9\n");
-		expect(find(page, "scratch-answer")?.textContent).toBe("8");
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "tiny")).toBe(true);
+		expect(find(page, "scratch-body")).toBeUndefined();
+		expect(find(page, "scratch-answer")).toBeUndefined();
 	});
 
 	test("a scaffolded day puts the picture and parts on the rail and the work in the other column", () => {
@@ -1041,19 +1028,23 @@ describe("workshop page", () => {
 			"scenario",
 			"rail-menu",
 			"hoogle-search",
+			"rail-item",
 			"hackage-packages",
 			"rail-actions",
 		]);
 		expect(rail?.children[1]?.children.map((node) => node.className)).toEqual(["part-choice", "view-tabs"]);
 		expect(walk(rail?.children[1]?.children[0] ?? null).flatMap((node) => (node.textContent ? [node.textContent] : []))).toEqual(["Part 1", "Part 2"]);
-		expect(rail?.children[1]?.children[1]?.children.map((node) => node.textContent)).toEqual(["Code", "Test"]);
+		expect(rail?.children[1]?.children[1]?.children.map((node) => node.textContent)).toEqual(["Test"]);
 		expect(find(page, "part-1")?.checked).toBe(true);
 		expect(find(page, "part-2")?.checked).toBe(false);
 		expect(find(page, "part-2")?.disabled).toBe(true);
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("true");
-		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "tab-code")).toBeUndefined();
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
 		expect(find(page, "tab-viz")).toBeUndefined();
-		expect(fixtures(page)).toEqual([]);
+		expect(find(page, "megathread")?.textContent).toBe("Solution megathread");
+		expect(find(page, "megathread")?.href).toContain("2025%20Day%203%20Solutions");
+		expect(find(page, "megathread")?.target).toBe("_blank");
+		expect(fixtures(page)).toEqual(["small", "edge"]);
 		const hoogle = rail?.children[2] as Node & { action: string; method: string; target: string; rel: string };
 		expect(hoogle?.action).toBe("https://hoogle.haskell.org/");
 		expect(hoogle?.method).toBe("get");
@@ -1066,7 +1057,7 @@ describe("workshop page", () => {
 		expect(query?.placeholder).toBe("Hoogle");
 		expect(query?.required).toBe(true);
 		expect(hoogle?.children.some((node) => node.type === "submit")).toBe(true);
-		const packages = rail?.children[3];
+		const packages = rail?.children[4];
 		expect(packages?.tag).toBe("details");
 		expect(packages?.id).toBe("hackage-packages");
 		expect(packages?.open).toBeFalsy();
@@ -1086,28 +1077,25 @@ describe("workshop page", () => {
 		expect(links.some((node) => node.textContent === "ghc-9.14.1.20260731")).toBe(false);
 		expect(links.every((node) => node.href === `https://hackage.haskell.org/package/${node.textContent}`)).toBe(true);
 		expect(links.every((node) => node.target === "_blank" && node.rel === "noopener noreferrer")).toBe(true);
-		expect(rail?.children[4]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
+		expect(rail?.children[5]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
-		expect(work?.children.map((node) => node.className ?? node.id)).toEqual([
-			"puzzle-title",
-			"stub-card is-focus",
-			"parser-strip",
-		]);
+		expect(work?.children.map((node) => node.className ?? node.id)).toEqual(["cycle", "test-cases"]);
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
+		expect(find(page, "official-status")?.textContent).toBe("Not run");
+		expect(walk(find(page, "test-tally") ?? null).some((node) => node.textContent === "0 passed")).toBe(true);
 		expect(walk(work ?? null).some((node) => node.textContent === "description")).toBe(false);
 		expect(walk(work ?? null).some((node) => node.className === "part-html")).toBe(false);
-		expect(walk(work ?? null).find((node) => node.className === "parser-strip")?.open).toBeFalsy();
 		expect(find(page, "run-output")?.tag).toBe("details");
 		expect(find(page, "run-output")?.open).toBeFalsy();
-		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(false);
+		expect(walk(work ?? null).some((node) => node.className === "test-cases")).toBe(true);
 		expect(find(page, "tab-drawing")).toBeUndefined();
 		expect(find(page, "tab-viz")).toBeUndefined();
 
 		render(page, { ...day, visualization: "/viz/2026/2.js" }, { view: "viz", part: 1 });
 		const tabs = walk(page.getElementById("panel")).find((node) => node.className === "view-tabs");
-		expect(tabs?.children.map((node) => node.textContent)).toEqual(["Code", "Test", "Visualization"]);
+		expect(tabs?.children.map((node) => node.textContent)).toEqual(["Test", "Visualization"]);
 		expect(find(page, "tab-viz")?.getAttribute("aria-selected")).toBe("true");
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("false");
 		expect(find(page, "viz-root")?.dataset.src).toBe("/viz/2026/2.js");
 		expect(find(page, "viz-root")?.dataset.part).toBe("1");
 		expect(find(page, "stub")).toBeUndefined();
@@ -1119,7 +1107,7 @@ describe("workshop page", () => {
 		expect(find(page, "stub")).toBeUndefined();
 		expect(find(page, "part-1")?.checked).toBe(true);
 		expect(find(page, "tab-test")?.getAttribute("aria-selected")).toBe("true");
-		expect(find(page, "tab-code")?.getAttribute("aria-selected")).toBe("false");
+		expect(find(page, "tab-code")).toBeUndefined();
 		expect(page.getElementById("run")?.hidden).toBe(false);
 		const boxes = walk(page.getElementById("panel")).filter((node) => node.dataset.case);
 		expect(boxes.map((node) => [node.dataset.case, node.checked])).toEqual([
@@ -1145,8 +1133,9 @@ describe("workshop page", () => {
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "from 11")).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Call")).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "rotate 11 (R 8)")).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Shown only. Not run.")).toBe(true);
-		expect(walk(page.getElementById("panel")).some((node) => node.dataset.case === "from 11")).toBe(false);
+		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Shown only. Not run.")).toBe(false);
+		expect(find(page, "helper-tests")?.open).toBeFalsy();
+		expect(walk(page.getElementById("panel")).some((node) => node.dataset.case === "from 11")).toBe(true);
 		const selectCall = walk(page.getElementById("panel")).find((node) => node.dataset.selectAll === "cases");
 		expect(selectCall?.checked).toBe(true);
 		expect(selectCall?.indeterminate).toBe(false);
@@ -1159,7 +1148,7 @@ describe("workshop page", () => {
 				undefined,
 				false,
 			).map((fixture) => fixture.name),
-		).toEqual(["small"]);
+		).toEqual(["small", "from 11"]);
 
 		render(page, day, { view: "cases", picked: { 1: { fixtures: { edge: false }, official: false } } });
 		const again = walk(page.getElementById("panel")).filter((node) => node.dataset.case);

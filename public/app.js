@@ -1,7 +1,7 @@
 import { executeBench } from "./bench.js";
 import { guessPanel } from "./guesses.js";
 import { highlightHaskell } from "./highlight.js";
-import { scratchPane } from "./scratch.js";
+import { officialFailure, officialLabel, officialStatus, testTally } from "./tally.js";
 import { renderSnow } from "./snow.js";
 import { runStdin } from "./wasm-run.js";
 
@@ -360,6 +360,13 @@ export function render(doc, state, session = {}) {
 	}
 
 	const panel = doc.getElementById("panel");
+	const outputWasOpen = detailsOpen(panel, "run-output");
+	const helpersWereOpen = detailsOpen(panel, "helper-tests");
+	session = {
+		...session,
+		outputOpen: outputWasOpen === null ? session.outputOpen === true : outputWasOpen,
+		helpersOpen: helpersWereOpen === null ? session.helpersOpen === true : helpersWereOpen,
+	};
 	const keptParser = parserChrome(panel);
 	const hoogle = readHoogle(doc);
 	const packagesOpen = readHackageOpen(doc);
@@ -640,6 +647,7 @@ function dayPage(doc, state, session, scaffold, running) {
 		if (state.part1 !== null) actions.append(scaffoldButton(doc, session.scaffolding === true, false));
 		if (picture) actions.append(pictureButton(doc, hasPicture, pictureRedo));
 		if (actions.children.length > 0) rail.append(actions);
+		rail.append(megathreadLink(doc, state.year, state.day));
 		if (heading) work.append(heading);
 		const empty = doc.createElement("p");
 		empty.id = "no-scaffold";
@@ -654,6 +662,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	const view = editorView(session, hasViz);
 	rail.append(railMenu(doc, scaffold, part, view, running, hasViz));
 	rail.append(hoogleSearch(doc));
+	rail.append(megathreadLink(doc, state.year, state.day));
 	rail.append(hackagePackages(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
@@ -661,16 +670,12 @@ function dayPage(doc, state, session, scaffold, running) {
 	actions.append(scaffoldButton(doc, session.scaffolding === true, true));
 	if (picture) actions.append(pictureButton(doc, hasPicture, { ...pictureRedo, rail: true }));
 	rail.append(actions);
-	if (view === "cases") {
-		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
-	} else if (view === "viz") {
+	if (view === "viz") {
 		if (heading) work.append(heading);
 		work.append(vizPane(doc, state, part));
 	} else {
-		if (heading) work.append(heading);
-		work.append(solveCard(doc, scaffold, session, part));
-		const parser = parserText(scaffold, session);
-		if (parser !== "" || typeof session.parser === "string") work.append(parserStrip(doc, parser, running));
+		work.append(cycleBar(doc, scaffold, session, part, state, heading));
+		work.append(casePane(doc, scaffold, session, part, state.input ?? null, state));
 	}
 	columns.append(rail, work);
 	return columns;
@@ -719,6 +724,23 @@ function hoogleSearch(doc) {
 	button.append(icon);
 	form.append(field, button);
 	return form;
+}
+
+/** Search for that day's solution megathread. The post id is not known ahead of time. */
+export function megathreadHref(year, day) {
+	const query = `title:"${year} Day ${day} Solutions"`;
+	return `https://www.reddit.com/r/adventofcode/search/?q=${encodeURIComponent(query)}&restrict_sr=1&sort=new`;
+}
+
+function megathreadLink(doc, year, day) {
+	const link = doc.createElement("a");
+	link.id = "megathread";
+	link.className = "rail-item";
+	link.href = megathreadHref(year, day);
+	link.target = "_blank";
+	link.rel = "noreferrer";
+	link.textContent = "Solution megathread";
+	return link;
 }
 
 /**
@@ -909,9 +931,130 @@ function solveCard(doc, scaffold, session, part) {
 	return stubCard;
 }
 
-function outputWindow(doc, result) {
+function cycleBar(doc, scaffold, session, part, state, heading) {
+	const bar = doc.createElement("div");
+	bar.className = "cycle";
+	if (heading) bar.append(heading);
+	const path = doc.createElement("p");
+	path.id = "source-path";
+	path.className = "source-path";
+	const code = doc.createElement("code");
+	code.textContent = `haskell/days/${state.year}/${state.day}`;
+	path.append("Editing ", code);
+	bar.append(path);
+	const result = session.results?.[part] ?? null;
+	const guesses = partGuesses(state, part);
+	const status = officialStatus(result, guesses);
+	const statusRow = doc.createElement("div");
+	statusRow.className = "official-status-row";
+	const statusText = doc.createElement("p");
+	statusText.id = "official-status";
+	statusText.className = `official-status is-${status}`;
+	statusText.setAttribute?.("role", "status");
+	statusText.setAttribute?.("aria-label", `Official input ${officialLabel(status).toLowerCase()}`);
+	statusText.textContent = officialLabel(status);
+	statusRow.append(statusText);
+	const answer = result?.reason === "pass" && typeof result.answer === "string" ? result.answer : null;
+	if (answer !== null) statusRow.append(officialAnswer(doc, answer));
+	bar.append(statusRow);
+	const why = officialFailure(result, guesses);
+	if (why !== "") {
+		const note = doc.createElement("p");
+		note.id = "official-why";
+		note.className = "official-why";
+		note.textContent = why;
+		bar.append(note);
+	}
+	const fixtures = (scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
+	const picked = caseSelection(session.picked?.[part], fixtures, state.input != null);
+	const tally = testTally(fixtures, picked, result, status, state.input != null);
+	bar.append(tallyBar(doc, tally));
+	const tools = doc.createElement("div");
+	tools.className = "cycle-tools";
+	const run = showRun(doc, scaffold, session);
+	if (run) tools.append(run);
+	if (result?.reason === "compile") {
+		const note = doc.createElement("p");
+		note.id = "compile-notice";
+		note.className = "compile-notice";
+		note.textContent = "The compile failed.";
+		tools.append(note);
+	}
+	bar.append(tools);
+	bar.append(outputWindow(doc, result, session.outputOpen === true));
+	return bar;
+}
+
+function officialAnswer(doc, answer) {
+	const row = doc.createElement("div");
+	row.className = "official-row";
+	const shown = doc.createElement("p");
+	shown.id = "official-answer";
+	shown.className = "official-answer";
+	shown.textContent = answer;
+	const copy = doc.createElement("button");
+	copy.id = "copy-answer";
+	copy.type = "button";
+	const mark = doc.createElement("i");
+	mark.className = "bi bi-check-lg copy-mark";
+	mark.setAttribute("aria-hidden", "true");
+	const labels = doc.createElement("span");
+	labels.className = "copy-labels";
+	const idle = doc.createElement("span");
+	idle.className = "copy-word copy-word-idle";
+	idle.textContent = "Copy";
+	const done = doc.createElement("span");
+	done.className = "copy-word copy-word-done";
+	done.textContent = "Copied";
+	done.setAttribute("aria-hidden", "true");
+	labels.append(idle, done);
+	const rule = doc.createElement("span");
+	rule.className = "copy-rule";
+	rule.setAttribute("aria-hidden", "true");
+	copy.append(mark, labels, rule);
+	row.append(shown, copy);
+	return row;
+}
+
+function tallyBar(doc, tally) {
+	const block = doc.createElement("div");
+	block.className = "tally";
+	block.id = "test-tally";
+	const total = tally.passed + tally.failed + tally.skipped;
+	const label = `${tally.passed} passed, ${tally.failed} failed, ${tally.skipped} skipped`;
+	if (total > 0) {
+		const bar = doc.createElement("div");
+		bar.className = "tally-bar";
+		bar.setAttribute?.("role", "img");
+		bar.setAttribute?.("aria-label", label);
+		bar.style.gridTemplateColumns = `${tally.passed}fr ${tally.failed}fr ${tally.skipped}fr`;
+		for (const kind of ["passed", "failed", "skipped"]) {
+			const segment = doc.createElement("span");
+			segment.className = `tally-${kind}`;
+			bar.append(segment);
+		}
+		block.append(bar);
+	}
+	const counts = doc.createElement("p");
+	counts.className = "tally-counts";
+	for (const [kind, text] of [
+		["passed", `${tally.passed} passed`],
+		["failed", `${tally.failed} failed`],
+		["skipped", `${tally.skipped} skipped`],
+	]) {
+		const item = doc.createElement("span");
+		item.className = `tally-count tally-${kind}`;
+		item.textContent = text;
+		counts.append(item);
+	}
+	block.append(counts);
+	return block;
+}
+
+function outputWindow(doc, result, open) {
 	const details = doc.createElement("details");
 	details.id = "run-output";
+	if (open) details.open = true;
 	const summary = doc.createElement("summary");
 	summary.textContent = "Output";
 	const stdout = doc.createElement("pre");
@@ -934,7 +1077,7 @@ function casePane(doc, scaffold, session, part, officialInput, state) {
 	const result = session.results?.[part] ?? null;
 	const fixtures = (scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 	const picked = caseSelection(session.picked?.[part], fixtures, officialInput != null);
-	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part, scaffold);
+	return testCases(doc, fixtures, officialInput, result, picked, running, state, session, part);
 }
 
 function parserSource(scaffold) {
@@ -1005,6 +1148,22 @@ function isParserStrip(node) {
 	return typeof node.className === "string" && node.className.split(/\s+/).includes("parser-strip");
 }
 
+/** Whether a details element in the current panel is open. Null when it is absent. */
+function detailsOpen(root, id) {
+	function walk(node) {
+		if (!node || typeof node !== "object") return null;
+		if (node.id === id) return node.open === true;
+		const children = node.children;
+		if (!children) return null;
+		for (const child of children) {
+			const found = walk(child);
+			if (found !== null) return found;
+		}
+		return null;
+	}
+	return walk(root);
+}
+
 function isCallFixture(fixture) {
 	return typeof fixture?.call === "string" && fixture.call !== "";
 }
@@ -1012,20 +1171,19 @@ function isCallFixture(fixture) {
 function caseSelection(saved, fixtures, hasInput) {
 	const chosen = {};
 	for (const fixture of fixtures) {
-		if (isCallFixture(fixture)) continue;
 		chosen[fixture.name] = saved?.fixtures?.[fixture.name] !== false;
 	}
 	return { fixtures: chosen, official: Boolean(hasInput) && saved?.official !== false };
 }
 
-/** Fixtures Compile and run sends. A call fixture is shown and never included. */
+/** Fixtures Compile and run sends, including helper calls. */
 export function casesToRun(fixtures, saved, hasInput) {
 	const list = Array.isArray(fixtures) ? fixtures : [];
 	const picked = caseSelection(saved, list, hasInput);
-	return list.filter((fixture) => !isCallFixture(fixture) && picked.fixtures[fixture.name] === true);
+	return list.filter((fixture) => picked.fixtures[fixture.name] === true);
 }
 
-function testCases(doc, fixtures, officialInput, result, picked, running, state, session, part, scaffold) {
+function testCases(doc, fixtures, officialInput, result, picked, running, state, session, part) {
 	const section = doc.createElement("section");
 	section.className = "test-cases";
 	const head = doc.createElement("div");
@@ -1033,19 +1191,9 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 	const heading = doc.createElement("h2");
 	heading.textContent = `Part ${part} test cases`;
 	head.append(heading);
-	const run = showRun(doc, scaffold, session);
-	if (run) head.append(run);
-	if (result?.reason === "compile") {
-		const note = doc.createElement("p");
-		note.id = "compile-notice";
-		note.className = "compile-notice";
-		note.textContent = "The compile failed.";
-		head.append(note);
-	}
 	section.append(head);
 	const hasInput = officialInput != null;
-	const runnable = fixtures.filter((fixture) => !isCallFixture(fixture));
-	const flags = runnable.map((fixture) => picked.fixtures[fixture.name] === true);
+	const flags = fixtures.map((fixture) => picked.fixtures[fixture.name] === true);
 	if (hasInput) flags.push(picked.official === true);
 	const on = flags.filter(Boolean).length;
 	const selectable = flags.length;
@@ -1061,47 +1209,69 @@ function testCases(doc, fixtures, officialInput, result, picked, running, state,
 	selectText.textContent = "Select all";
 	select.append(all, selectText);
 	section.append(select);
-	if (fixtures.length === 0) {
+	const examples = fixtures.filter((fixture) => !isCallFixture(fixture));
+	const helpers = fixtures.filter((fixture) => isCallFixture(fixture));
+	if (examples.length === 0) {
 		const empty = doc.createElement("p");
 		empty.className = "example-empty";
 		empty.textContent = "This part has no examples.";
 		section.append(empty);
 	}
-	for (const fixture of fixtures) {
-		if (isCallFixture(fixture)) {
-			section.append(callFixture(doc, fixture));
-			continue;
-		}
-		const judged = result?.fixtures?.find((item) => item.name === fixture.name);
-		const body = doc.createElement("div");
-		body.className = "test-case-body";
-		const compare = doc.createElement("div");
-		compare.className = "example-compare";
-		compare.append(
-			field(doc, "Expected", fixture.expected, ""),
-			field(doc, "Actual", judged?.actual ?? "Not run", judged ? (judged.ok ? "mark-pass" : "mark-fail") : ""),
-		);
-		body.append(field(doc, fixture.call ? "Call" : "Input", fixture.call || fixture.input, ""), compare);
-		if (judged && !judged.ok && judged.why) {
-			const why = doc.createElement("p");
-			why.className = "fixture-why";
-			why.textContent = judged.why;
-			body.append(why);
-		}
-		section.append(
-			caseDetails(doc, {
-				name: fixture.name,
-				title: fixture.name,
-				checked: picked.fixtures[fixture.name] === true,
-				disabled: running,
-				mark: judged?.ok === true ? "pass" : judged?.ok === false ? "fail" : "",
-				body,
-			}),
-		);
-	}
+	for (const fixture of examples) section.append(fixtureCase(doc, fixture, result, picked, running));
 	section.append(officialCase(doc, officialInput, result, picked.official === true, running, state, session, part));
-	section.append(scratchPane(doc, scratchSpec(state, session, part, result, running)));
+	section.append(helperFold(doc, helpers, result, picked, running, session.helpersOpen === true));
 	return section;
+}
+
+function fixtureCase(doc, fixture, result, picked, running) {
+	const judged = result?.fixtures?.find((item) => item.name === fixture.name);
+	const body = doc.createElement("div");
+	body.className = "test-case-body";
+	const compare = doc.createElement("div");
+	compare.className = "example-compare";
+	compare.append(
+		field(doc, "Expected", fixture.expected, ""),
+		field(doc, "Actual", judged?.actual ?? "Not run", judged ? (judged.ok ? "mark-pass" : "mark-fail") : ""),
+	);
+	body.append(field(doc, fixture.call ? "Call" : "Input", fixture.call || fixture.input, ""), compare);
+	if (judged && !judged.ok && judged.why) {
+		const why = doc.createElement("p");
+		why.className = "fixture-why";
+		why.textContent = judged.why;
+		body.append(why);
+	}
+	return caseDetails(doc, {
+		name: fixture.name,
+		title: fixture.name,
+		checked: picked.fixtures[fixture.name] === true,
+		disabled: running,
+		mark: judged?.ok === true ? "pass" : judged?.ok === false ? "fail" : "",
+		body,
+	});
+}
+
+function helperFold(doc, helpers, result, picked, running, open) {
+	const details = doc.createElement("details");
+	details.id = "helper-tests";
+	details.className = "helper-tests";
+	if (open) details.open = true;
+	const summary = doc.createElement("summary");
+	summary.textContent = helpers.length === 0 ? "Helper tests" : `Helper tests, ${helpers.length}`;
+	const add = doc.createElement("button");
+	add.id = "helper-tests-add";
+	add.type = "button";
+	add.className = "action";
+	add.disabled = running;
+	add.textContent = "Add helper tests";
+	details.append(summary, add);
+	if (helpers.length === 0) {
+		const empty = doc.createElement("p");
+		empty.className = "example-empty";
+		empty.textContent = "No helper tests yet. Add them after you write a function in Solve.hs.";
+		details.append(empty);
+	}
+	for (const fixture of helpers) details.append(fixtureCase(doc, fixture, result, picked, running));
+	return details;
 }
 
 function callFixture(doc, fixture) {
@@ -1158,57 +1328,22 @@ function officialCase(doc, officialInput, result, checked, running, state, sessi
 		fold.append(summary, pre);
 		body.append(fold);
 	}
-	if (answer !== null) {
-		const row = doc.createElement("div");
-		row.className = "official-row";
-		const shown = doc.createElement("p");
-		shown.id = "official-answer";
-		shown.className = "official-answer";
-		shown.textContent = answer;
-		const copy = doc.createElement("button");
-		copy.id = "copy-answer";
-		copy.type = "button";
-		const mark = doc.createElement("i");
-		mark.className = "bi bi-check-lg copy-mark";
-		mark.setAttribute("aria-hidden", "true");
-		const labels = doc.createElement("span");
-		labels.className = "copy-labels";
-		const idle = doc.createElement("span");
-		idle.className = "copy-word copy-word-idle";
-		idle.textContent = "Copy";
-		const done = doc.createElement("span");
-		done.className = "copy-word copy-word-done";
-		done.textContent = "Copied";
-		done.setAttribute("aria-hidden", "true");
-		labels.append(idle, done);
-		const rule = doc.createElement("span");
-		rule.className = "copy-rule";
-		rule.setAttribute("aria-hidden", "true");
-		copy.append(mark, labels, rule);
-		row.append(shown, copy);
-		body.append(row);
-	} else if (result?.reason === "official") {
-		const message = doc.createElement("p");
-		message.className = "fixture-why";
-		message.textContent = result.output || "The official input did not run.";
-		body.append(message);
-	} else if (!hasInput) {
+	if (!hasInput) {
 		const message = doc.createElement("p");
 		message.textContent = "The official input is not downloaded yet.";
 		body.append(message);
-	} else {
-		body.append(field(doc, "Actual", "Not run", ""));
 	}
 	const guesses = partGuesses(state, part);
 	const draft = guessDraft(session, part, result, guesses);
 	const showGuess = answer !== null || guesses.some((guess) => guess.verdict === "correct") || session?.guessDrafts?.[part]?.edited === true;
 	if (showGuess) body.append(guessPanel(doc, { draft, guesses, disabled: running }));
+	const status = officialStatus(result, guesses);
 	return caseDetails(doc, {
 		name: "official",
 		title: "Official input",
 		checked: hasInput && checked,
 		disabled: running || !hasInput,
-		mark: answer !== null ? "pass" : result?.reason === "official" ? "fail" : "",
+		mark: status === "passed" ? "pass" : status === "failed" ? "fail" : "",
 		body,
 	});
 }
@@ -1296,9 +1431,8 @@ function selectedPart(scaffold, session) {
 }
 
 function editorView(session, hasViz) {
-	if (session.view === "cases") return "cases";
 	if (session.view === "viz" && hasViz) return "viz";
-	return "code";
+	return "cases";
 }
 
 function viewName(tab) {
@@ -1346,8 +1480,8 @@ function viewTabs(doc, view, running, hasViz) {
 	const tabs = doc.createElement("div");
 	tabs.className = "view-tabs";
 	tabs.setAttribute?.("role", "tablist");
-	tabs.setAttribute?.("aria-label", "Editor");
-	tabs.append(viewTab(doc, "code", "Code", view === "code", running), viewTab(doc, "test", "Test", view === "cases", running));
+	tabs.setAttribute?.("aria-label", "View");
+	tabs.append(viewTab(doc, "test", "Test", view !== "viz", running));
 	if (hasViz) tabs.append(viewTab(doc, "viz", "Visualization", view === "viz", running));
 	return tabs;
 }
@@ -1450,6 +1584,7 @@ function boot(doc) {
 	let pictureGen = 0;
 	let pictureAbort = null;
 	let runningStages = [];
+	let rerun = false;
 
 	doc.getElementById("scaffold-thinking")?.addEventListener(
 		"click",
@@ -1507,6 +1642,11 @@ function boot(doc) {
 		const copy = event.target.closest?.("#copy-answer");
 		if (copy) {
 			void copyAnswer(doc, bench.results[bench.part]?.answer);
+			return;
+		}
+		if (event.target.closest?.("#helper-tests-add")) {
+			if (bench.running || scaffolding) return;
+			void addHelperTests();
 			return;
 		}
 		const verdict = event.target.closest?.("[data-verdict]");
@@ -1583,10 +1723,7 @@ function boot(doc) {
 		if (!saved.fixtures) saved.fixtures = {};
 		if (input.dataset.selectAll) {
 			const on = input.checked === true;
-			for (const fixture of fixtures) {
-				if (isCallFixture(fixture)) continue;
-				saved.fixtures[fixture.name] = on;
-			}
+			for (const fixture of fixtures) saved.fixtures[fixture.name] = on;
 			if (hasInput) saved.official = on;
 			paintSession();
 			return;
@@ -1655,6 +1792,29 @@ function boot(doc) {
 	doc.getElementById("run").addEventListener("click", () => {
 		void startRun();
 	});
+
+	if (typeof EventSource !== "undefined") {
+		const watch = new EventSource("/api/watch");
+		watch.addEventListener("message", (event) => {
+			let change;
+			try {
+				change = JSON.parse(event.data);
+			} catch {
+				return;
+			}
+			if (!state || change.year !== state.year || change.day !== state.day) return;
+			if (change.file !== "Solve.hs" && change.file !== "Parse.hs") return;
+			if (scaffolding || !state.scaffold) return;
+			if (change.empty === true) {
+				const notice = doc.getElementById("notice");
+				notice.dataset.hold = "empty";
+				notice.classList.remove("quiet");
+				notice.textContent = `${change.file} is empty, so it was not compiled.`;
+				return;
+			}
+			void startRun();
+		});
+	}
 
 	for (const id of ["prev", "next"]) {
 		doc.getElementById(id).addEventListener("click", () => {
@@ -2198,7 +2358,11 @@ function boot(doc) {
 	}
 
 	async function startRun() {
-		if (bench.running || !state?.scaffold) return;
+		if (!state?.scaffold) return;
+		if (bench.running) {
+			rerun = true;
+			return;
+		}
 		window.clearTimeout(saveTimer);
 		window.clearTimeout(parseSaveTimer);
 		const part = bench.part;
@@ -2210,6 +2374,9 @@ function boot(doc) {
 		const fixtures = (state.scaffold.fixtures ?? []).filter((fixture) => fixture.part === part);
 		const picked = caseSelection(bench.picked[part], fixtures, state.input != null);
 		const selected = casesToRun(fixtures, bench.picked[part], state.input != null);
+		const calls = selected
+			.filter((fixture) => typeof fixture.call === "string" && fixture.call !== "")
+			.map((fixture) => fixture.call);
 		bench.running = true;
 		const notice = doc.getElementById("notice");
 		notice.dataset.hold = "run";
@@ -2217,14 +2384,13 @@ function boot(doc) {
 		notice.textContent = "Compiling.";
 		render(doc, state, session());
 		try {
-			const scratch = scratchToRun();
 			const outcome = await executeBench(
 				{
 					fixtures: selected,
 					official: state.input ?? null,
 					runOfficial: picked.official,
 					open: bench.open[part] ?? null,
-					...(scratch ? { scratch } : {}),
+					switched: calls.length > 0,
 				},
 				{
 					compile: () =>
@@ -2234,6 +2400,7 @@ function boot(doc) {
 							part,
 							parser,
 							...(shared ? { source } : { stub: source }),
+							...(calls.length > 0 ? { calls } : {}),
 						}),
 					execute: async (wasm, input) => runStdin(wasmBytes(wasm), input),
 				},
@@ -2245,15 +2412,68 @@ function boot(doc) {
 			}
 			bench.results[part] = outcome;
 			if (outcome.open) bench.open[part] = outcome.open;
-			notice.textContent = "";
-			notice.classList.remove("quiet");
+			if (notice.dataset.hold === "run") {
+				notice.textContent = "";
+				notice.classList.remove("quiet");
+			}
 		} catch (error) {
 			notice.classList.remove("quiet");
 			notice.textContent = error instanceof Error ? error.message : "The run failed.";
 		} finally {
 			bench.running = false;
-			notice.dataset.hold = "";
+			if (notice.dataset.hold === "run") notice.dataset.hold = "";
 			render(doc, state, session());
+			if (rerun) {
+				rerun = false;
+				void startRun();
+			}
+		}
+	}
+
+	async function addHelperTests() {
+		if (bench.running || !state?.scaffold) return;
+		const part = bench.part;
+		bench.running = true;
+		const notice = doc.getElementById("notice");
+		notice.dataset.hold = "helpers";
+		notice.classList.add("quiet");
+		notice.textContent = "Adding helper tests.";
+		render(doc, state, session());
+		try {
+			const result = await postJson("/api/helpers", { year: state.year, day: state.day, part });
+			if (!result.ok) {
+				notice.classList.remove("quiet");
+				notice.textContent = result.message ?? "Helper tests were not added.";
+				if (result.reason === "compile" || result.reason === "busy") {
+					const output = typeof result.output === "string" ? result.output : (result.message ?? "");
+					if (result.reason === "compile") {
+						bench.results[part] = { ok: false, reason: "compile", output, fixtures: [], answer: null, stdout: "", stderr: output };
+					}
+					const shown = doc.getElementById("run-output");
+					if (shown) shown.open = true;
+				}
+				return;
+			}
+			const added = Array.isArray(result.added) ? result.added.length : 0;
+			const skipped = Array.isArray(result.skipped) ? result.skipped.length : 0;
+			notice.textContent = added === 0 ? "No new helper tests." : `Added ${added} helper test${added === 1 ? "" : "s"}.`;
+			if (skipped > 0) notice.textContent = `${notice.textContent} ${skipped} could not be called.`;
+			const fold = doc.getElementById("helper-tests");
+			if (fold) fold.open = true;
+			await refresh();
+		} catch (error) {
+			notice.classList.remove("quiet");
+			notice.textContent = error instanceof Error ? error.message : "Helper tests were not added.";
+		} finally {
+			bench.running = false;
+			if (notice.dataset.hold === "helpers") notice.dataset.hold = "";
+			const fold = doc.getElementById("helper-tests");
+			if (fold) fold.open = true;
+			render(doc, state, session());
+			if (rerun) {
+				rerun = false;
+				void startRun();
+			}
 		}
 	}
 

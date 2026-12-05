@@ -46,16 +46,25 @@ export async function executeBench(spec, io) {
 		};
 	}
 
+	const switched = spec.switched === true;
 	const runs = [];
 	const fixtures = [];
+	const callNames = new Set();
+	let callIndex = 0;
 	for (const fixture of spec.fixtures) {
-		if (typeof fixture.call === "string" && fixture.call !== "") continue;
-		const run = await io.execute(compiled.wasm, fixture.input);
+		const call = typeof fixture.call === "string" && fixture.call !== "";
+		if (call && !switched) continue;
+		const input = call ? `${callIndex}\n` : switched ? `part\n${fixture.input}` : fixture.input;
+		if (call) {
+			callNames.add(fixture.name);
+			callIndex += 1;
+		}
+		const run = await io.execute(compiled.wasm, input);
 		remember(runs, fixture.name, run);
 		fixtures.push({ name: fixture.name, ...judgeFixture(fixture.expected, run) });
 	}
 
-	const failed = fixtures.find((fixture) => !fixture.ok);
+	const failed = fixtures.find((fixture) => !fixture.ok && !callNames.has(fixture.name));
 	const keptOpen = spec.open && fixtures.some((fixture) => fixture.name === spec.open) ? spec.open : null;
 	const open = failed?.name ?? keptOpen ?? fixtures[0]?.name ?? null;
 	if (failed) {
@@ -68,7 +77,8 @@ export async function executeBench(spec, io) {
 	} else if (spec.official === null || spec.official === undefined) {
 		result = { ok: true, reason: "no-input", output: "", fixtures, open, answer: null };
 	} else {
-		const official = await io.execute(compiled.wasm, spec.official);
+		const officialInput = switched ? `part\n${spec.official}` : spec.official;
+		const official = await io.execute(compiled.wasm, officialInput);
 		remember(runs, "Official input", official);
 		if (!official.ok) {
 			const judged = judgeFixture("", official);

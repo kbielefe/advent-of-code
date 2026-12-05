@@ -82,7 +82,7 @@ export type ScaffoldPath = (typeof scaffoldPaths)[number];
 const GENERATED_PATHS = new Set<ScaffoldPath>(["Parse.hs", "Draw.js", "Export.hs"]);
 const HUMAN_PATH: ScaffoldPath = "Solve.hs";
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -717,6 +717,18 @@ function migrate(db: DatabaseSync): void {
   migrateEdited(db);
   migratePictureMedia(db);
   migrateFixtureCall(db);
+  if (userVersion(db) < 10) dropIntermediateFixtures(db);
+}
+
+/** Scaffolded call rows were display-only guesses. Helper tests are added later, by hand. */
+function dropIntermediateFixtures(db: DatabaseSync): void {
+  const table = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'scaffold_fixtures'")
+    .get() as { name: string } | undefined;
+  if (!table) return;
+  const columns = db.prepare("PRAGMA table_info(scaffold_fixtures)").all() as { name: string }[];
+  if (!columns.some((column) => column.name === "call")) return;
+  db.exec("DELETE FROM scaffold_fixtures WHERE call <> ''");
 }
 
 function migrateEdited(db: DatabaseSync): void {

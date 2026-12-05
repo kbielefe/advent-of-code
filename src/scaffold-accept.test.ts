@@ -104,7 +104,7 @@ describe("scaffold accept", () => {
 				picture: null,
 			});
 			expect(store.scaffoldFile("2025/3", "Solve.hs")?.source).toBe(solveSource);
-			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example", "from 11"]);
+			expect(store.scaffoldFixtures("2025/3").map((fixture) => fixture.name)).toEqual(["example"]);
 
 			writeScaffoldStage(store, 2025, 3, "tests", {
 				files: [],

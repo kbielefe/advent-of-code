@@ -16,7 +16,7 @@ Do not invent the official answer. Do not put a guessed answer in a stub or in a
 
 Do not quote puzzle prose into source files. The picture prompt may quote a short label, a number, or a few lines written on an object.
 
-Fixtures are database rows. A full example has `part`, `name`, `input`, and `expected`, and no `call`. An intermediate example has a `call` and an expected value and is display-only. Name a function the human may write later, but do not put that function in `Solve.hs`.
+Fixtures are database rows for the full examples the puzzle states. A full example has `part`, `name`, `input`, and `expected`, and no `call`. Do not write an intermediate example. The human adds those later, for functions they wrote themselves. The downloaded official input is already a test on the page. Do not invent a fixture for it.
 
 A later scaffold replaces `Solve.hs` only when the human has not edited it. It replaces `Parse.hs` only when the human has not edited it.
 
@@ -48,19 +48,13 @@ Do not write `Solve.hs`, `Draw.js`, fixtures, a picture, or `Export.hs`.
 
 Stage: tests
 
-Write fixture rows only. Do not write source files. Do not ask for new `Solve.hs` bindings. A call is not required to exist in `Solve.hs`.
+Write fixture rows only. Do not write source files. Do not write a `call`. Do not ask for new `Solve.hs` bindings.
 
-A full example is one the puzzle states an answer for. It has `part`, `name`, `input`, and `expected`, and no `call`.
+A full example is one the puzzle states an answer for. It has `part`, `name`, `input`, and `expected`. Do not add a fixture whose expected value is the official answer unless the puzzle states that answer for that example.
 
-An intermediate example is one result the text states for a step, or a boundary you can determine. Put it in the same `fixtures` array, on the part that states the rule. `call` is one Haskell expression. Name a function the human may write later. Do not put that function in `Solve.hs`. `expected` is that result rendered the way Haskell `show` renders it, except a `String` is the text itself. `input` is `""`.
+Reply with `{ "fixtures": [ { "part": 1, "name": "...", "input": "...", "expected": "..." } ] }`.
 
-Write one intermediate fixture for each stated result, not only the final example. Add a boundary the stated rule determines and the text does not already give, when you can determine the result. A wrap at the modulus, a move of zero, and a landing exactly on the boundary are the usual ones. If you cannot determine it, leave it out. Do not add a fixture whose expected value is the official answer unless the puzzle states that answer for that example.
-
-A call is one expression. No `do`, no semicolon, no comment, and no import. Name a fixture for the arguments and the result, in a few words. Do not copy a sentence from the puzzle.
-
-Reply with `{ "fixtures": [ { "part": 1, "name": "...", "input": "...", "expected": "..." }, { "part": 1, "name": "...", "input": "", "expected": "...", "call": "stepName 1 (One 2)" } ] }`.
-
-An empty array is allowed when the puzzle states no example and no intermediate result.
+An empty array is allowed when the puzzle states no example.
 
 ## Stage: picture
 
@@ -88,16 +82,10 @@ Reply with `{ "files": [ { "path": "Solve.hs", "source": "part2 :: Input -> Int\
 
 Stage: part2-tests
 
-Write fixture rows for part 2 only. Every `part` is 2. Do not write source files. Do not ask for a new `Solve.hs` binding. A call is not required to exist in `Solve.hs`.
+Write fixture rows for part 2 only. Every `part` is 2. Do not write source files. Do not write a `call`. Do not ask for a new `Solve.hs` binding.
 
-A full example is one part 2 states an answer for. It has `part`, `name`, `input`, and `expected`, and no `call`.
-
-An intermediate example is one result part 2 states for a step, or a boundary you can determine. Put it in the same `fixtures` array. `call` is one Haskell expression. Name a function the human may write later. Do not put that function in `Solve.hs`. `expected` is that result rendered the way Haskell `show` renders it, except a `String` is the text itself. `input` is `""`.
-
-Write one intermediate fixture for each stated result, not only the final example. Add a boundary the stated rule determines and the text does not already give, when you can determine the result. If you cannot determine it, leave it out. Do not add a fixture whose expected value is the official answer unless the puzzle states that answer for that example.
-
-A call is one expression. No `do`, no semicolon, no comment, and no import. Name a fixture for the arguments and the result, in a few words. Do not copy a sentence from the puzzle.
+A full example is one part 2 states an answer for. It has `part`, `name`, `input`, and `expected`. Do not add a fixture whose expected value is the official answer unless the puzzle states that answer for that example.
 
 Reply with `{ "fixtures": [ { "part": 2, "name": "...", "input": "...", "expected": "..." } ] }`.
 
-An empty array is allowed when part 2 states no example and no intermediate result.
+An empty array is allowed when part 2 states no example.
