@@ -1,6 +1,7 @@
-/** Calls for functions a human added to Solve.hs. Part1 and part2 stay out. */
+import { isFixtureExpression } from "./scaffold-accept";
 
-const RESERVED = new Set(["part1", "part2", "parse"]);
+/** Calls for functions a human added to Solve.hs. Part bindings stay out. */
+const RESERVED = new Set(["part1", "part2", "parse", "answer"]);
 
 export type Signature = { name: string; type: string };
 
@@ -85,7 +86,7 @@ export function helperCalls(solve: string, otherSources: string[], existingCalls
   for (const signature of definedSignatures(solve)) {
     if (covered.has(signature.name)) continue;
     for (const call of callsForSignature(signature.name, signature.type, env)) {
-      if (taken.has(call.call)) continue;
+      if (!isFixtureExpression(call.call) || taken.has(call.call)) continue;
       taken.add(call.call);
       planned.push(call);
     }

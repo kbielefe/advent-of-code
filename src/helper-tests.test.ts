@@ -12,6 +12,11 @@ describe("helper tests", () => {
 		expect(helperCalls(solve, [], ["landed 0"])).toEqual([]);
 	});
 
+	test("skips answer, which a fixture call cannot name", () => {
+		const solve = ["module Solve where", "answer :: Int -> [Int]", "answer _ = []", ""].join("\n");
+		expect(helperCalls(solve, [], [])).toEqual([]);
+	});
+
 	test("uses a data constructor from the parser", () => {
 		const solve = ["module Solve where", "count :: Input -> Int", "count _ = 0", ""].join("\n");
 		const parser = ["module Parse where", "data Input = Rows [String]", "parse :: String -> Input", "parse = Rows . lines", ""].join("\n");
