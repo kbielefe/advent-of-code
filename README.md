@@ -29,7 +29,7 @@ haskell/compile haskell/answer/Answer.hs
 
 `haskell/compile FILE.hs` writes `FILE.wasm` next to the source. A file with `foreign export ccall` is linked as a WASI reactor. `Answer.answer` is one such function. Open http://127.0.0.1:4173/haskell after `npm start`. The page loads that wasm file with a WASI shim and shows the function's result.
 
-The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, and `split` 0.2.5.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
+The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, and `extra` 1.8.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
 
 ## Scaffold
 

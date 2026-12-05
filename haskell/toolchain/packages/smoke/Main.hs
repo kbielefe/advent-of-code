@@ -2,6 +2,7 @@ module Main where
 
 import qualified Data.HashMap.Strict as HM
 import Data.Hashable (hash)
+import Data.List.Extra (chunksOf)
 import Data.List.Split (splitOn)
 import qualified Data.Map as M
 import qualified Data.Vector as V
@@ -19,3 +20,4 @@ main = do
   print (M.lookup 1 (M.fromList [(1, "ok" :: String)]))
   print (parseMaybe (string "hi" :: Parsec Void String String) "hi")
   print (splitOn "," "a,b")
+  print (chunksOf 2 "abcd")

@@ -1073,7 +1073,7 @@ describe("workshop page", () => {
 		expect(packages?.children[0]?.tag).toBe("summary");
 		expect(packages?.children[0]?.textContent).toBe("Packages");
 		const links = walk(packages ?? null).filter((node) => node.tag === "a");
-		expect(links).toHaveLength(56);
+		expect(links).toHaveLength(58);
 		expect(links.map((node) => node.textContent)).toEqual([...links.map((node) => node.textContent)].sort((a, b) => a.localeCompare(b)));
 		expect(links.map((node) => node.textContent)).toContain("base-4.22.1.0");
 		expect(links.map((node) => node.textContent)).toContain("vector-0.13.2.0");
@@ -1081,6 +1081,8 @@ describe("workshop page", () => {
 		expect(links.map((node) => node.textContent)).toContain("unordered-containers-0.2.21.1");
 		expect(links.map((node) => node.textContent)).toContain("megaparsec-9.8.3");
 		expect(links.map((node) => node.textContent)).toContain("split-0.2.5.1");
+		expect(links.map((node) => node.textContent)).toContain("extra-1.8.1");
+		expect(links.map((node) => node.textContent)).toContain("clock-0.8.4");
 		expect(links.some((node) => node.textContent === "ghc-9.14.1.20260731")).toBe(false);
 		expect(links.every((node) => node.href === `https://hackage.haskell.org/package/${node.textContent}`)).toBe(true);
 		expect(links.every((node) => node.target === "_blank" && node.rel === "noopener noreferrer")).toBe(true);
