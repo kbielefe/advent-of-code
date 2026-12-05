@@ -43,6 +43,17 @@
       ],
       "picture": "2026/3/picture.jpg",
       "viz": null
+    },
+    {
+      "year": 2026,
+      "day": 4,
+      "title": "Perilous Pier",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2026/4/picture.jpg",
+      "viz": null
     }
   ]
 }
