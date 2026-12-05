@@ -1116,6 +1116,88 @@ a.rail-item {
 	background: #f3ecdf;
 }
 
+.pointfree-box {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+	margin: 0;
+	min-width: 0;
+}
+
+.pointfree-field {
+	display: flex;
+	flex-direction: column;
+	margin: 0;
+	border: 2px solid var(--color-line);
+	border-radius: 0.7rem;
+	background: #fff;
+	overflow: hidden;
+}
+
+.pointfree-field textarea {
+	display: block;
+	width: 100%;
+	min-height: 2.6rem;
+	max-height: 8rem;
+	margin: 0;
+	padding: 0.45rem 0.65rem;
+	border: 0;
+	resize: vertical;
+	background: transparent;
+	color: var(--color-ink);
+	caret-color: var(--color-christmas-red);
+	font-family: var(--font-code);
+	font-size: var(--text-meta);
+	line-height: 1.35;
+}
+
+.pointfree-field textarea::placeholder {
+	color: var(--color-muted);
+	opacity: 1;
+}
+
+.pointfree-field button {
+	margin: 0;
+	padding: 0.4rem 0.65rem;
+	border: 0;
+	border-top: 2px solid var(--color-line);
+	background: transparent;
+	color: var(--color-christmas-green);
+	font-family: var(--font-reading);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	text-align: left;
+	cursor: pointer;
+}
+
+.pointfree-field button:hover:not(:disabled) {
+	background: #f3ecdf;
+}
+
+.pointfree-field button:disabled {
+	opacity: 0.55;
+	cursor: wait;
+}
+
+.pointfree-result {
+	margin: 0;
+	padding: 0.45rem 0.65rem;
+	border: 2px solid var(--color-line);
+	border-radius: 0.7rem;
+	background: #fff;
+	color: var(--color-ink);
+	font-family: var(--font-code);
+	font-size: var(--text-meta);
+	line-height: 1.35;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.pointfree-result.is-error {
+	color: var(--color-christmas-red);
+	font-family: var(--font-reading);
+}
+
 .hackage-packages {
 	margin: 0;
 	color: var(--color-muted);

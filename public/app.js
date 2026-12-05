@@ -369,6 +369,7 @@ export function render(doc, state, session = {}) {
 	};
 	const keptParser = parserChrome(panel);
 	const hoogle = readHoogle(doc);
+	const pointfree = readPointfree(doc);
 	const packagesOpen = readHackageOpen(doc);
 	panel.className = state.locked ? "card" : "bench-panel";
 	panel.replaceChildren();
@@ -382,6 +383,7 @@ export function render(doc, state, session = {}) {
 		panel.append(dayPage(doc, state, session, scaffold, running));
 		restoreParserChrome(panel, keptParser);
 		restoreHoogle(doc, hoogle);
+		restorePointfree(doc, pointfree);
 		restoreHackageOpen(doc, packagesOpen);
 		if (typeof window !== "undefined") void startVisualization(doc, state, session);
 	}
@@ -662,6 +664,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	const view = editorView(session, hasViz);
 	rail.append(railMenu(doc, scaffold, part, view, running, hasViz));
 	rail.append(hoogleSearch(doc));
+	rail.append(pointfreeBox(doc, session));
 	rail.append(megathreadLink(doc, state.year, state.day));
 	rail.append(hackagePackages(doc));
 	const actions = railActions(doc);
@@ -724,6 +727,34 @@ function hoogleSearch(doc) {
 	button.append(icon);
 	form.append(field, button);
 	return form;
+}
+
+/** Pointfree under Hoogle. The result stays on this page. */
+function pointfreeBox(doc, session) {
+	const box = doc.createElement("div");
+	box.className = "pointfree-box";
+	const field = doc.createElement("div");
+	field.className = "pointfree-field";
+	const input = doc.createElement("textarea");
+	input.id = "pointfree-input";
+	input.rows = 2;
+	input.placeholder = "f x = …";
+	input.autocomplete = "off";
+	input.spellcheck = false;
+	input.setAttribute?.("aria-label", "Expression to make pointfree");
+	const button = doc.createElement("button");
+	button.id = "pointfree-run";
+	button.type = "button";
+	button.textContent = "Pointfree";
+	button.disabled = session.pointfreeBusy === true;
+	if (session.pointfreeBusy === true) button.setAttribute?.("aria-busy", "true");
+	const result = doc.createElement("pre");
+	result.id = "pointfree-result";
+	result.className = "pointfree-result";
+	result.hidden = true;
+	field.append(input, button);
+	box.append(field, result);
+	return box;
 }
 
 /** Search for that day's solution megathread. The post id is not known ahead of time. */
@@ -863,6 +894,59 @@ function restoreHoogle(doc, draft) {
 	if (typeof draft.start !== "number" || typeof draft.end !== "number") return;
 	field.selectionStart = draft.start;
 	field.selectionEnd = draft.end;
+}
+
+function readPointfree(doc) {
+	const panel = doc.getElementById("panel");
+	const field = findById(panel, "pointfree-input");
+	const result = findById(panel, "pointfree-result");
+	if (!field && !result) return null;
+	const className = typeof result?.className === "string" ? result.className : "";
+	const shown = result != null && result.hidden !== true;
+	return {
+		value: typeof field?.value === "string" ? field.value : "",
+		focused: doc.activeElement === field,
+		start: field?.selectionStart,
+		end: field?.selectionEnd,
+		result: shown ? (result.textContent ?? "") : "",
+		failed: shown && className.split(/\s+/).includes("is-error"),
+	};
+}
+
+function restorePointfree(doc, draft) {
+	if (!draft) return;
+	const panel = doc.getElementById("panel");
+	const field = findById(panel, "pointfree-input");
+	if (field) {
+		if (draft.value !== "") field.value = draft.value;
+		if (draft.focused && typeof field.focus === "function") {
+			field.focus();
+			if (typeof draft.start === "number" && typeof draft.end === "number") {
+				field.selectionStart = draft.start;
+				field.selectionEnd = draft.end;
+			}
+		}
+	}
+	const result = findById(panel, "pointfree-result");
+	if (!result || draft.result === "") return;
+	result.hidden = false;
+	result.textContent = draft.result;
+	result.className = draft.failed ? "pointfree-result is-error" : "pointfree-result";
+}
+
+function findById(root, id) {
+	function walk(node) {
+		if (!node || typeof node !== "object") return null;
+		if (node.id === id) return node;
+		const children = node.children;
+		if (!children) return null;
+		for (const child of children) {
+			const found = walk(child);
+			if (found) return found;
+		}
+		return null;
+	}
+	return walk(root);
 }
 
 function downloadButtons(doc, state, running) {
@@ -1585,6 +1669,7 @@ function boot(doc) {
 	let pictureAbort = null;
 	let runningStages = [];
 	let rerun = false;
+	let pointfreeBusy = false;
 
 	doc.getElementById("scaffold-thinking")?.addEventListener(
 		"click",
@@ -1647,6 +1732,12 @@ function boot(doc) {
 		if (event.target.closest?.("#helper-tests-add")) {
 			if (bench.running || scaffolding) return;
 			void addHelperTests();
+			return;
+		}
+		if (event.target.closest?.("#pointfree-run")) {
+			event.preventDefault();
+			if (pointfreeBusy || !state?.scaffold) return;
+			void askPointfree();
 			return;
 		}
 		const verdict = event.target.closest?.("[data-verdict]");
@@ -1891,7 +1982,42 @@ function boot(doc) {
 			keepNotice: true,
 			picturing,
 			offerPictureRedo: pictureOffer,
+			pointfreeBusy,
 		};
+	}
+
+	async function askPointfree() {
+		if (pointfreeBusy || !state?.scaffold) return;
+		const panel = doc.getElementById("panel");
+		const field = findById(panel, "pointfree-input");
+		const source = typeof field?.value === "string" ? field.value : "";
+		pointfreeBusy = true;
+		render(doc, state, session());
+		let result;
+		try {
+			result = await postJson("/api/pointfree", { source });
+		} catch {
+			result = { ok: false, message: "Pointfree could not be reached." };
+		}
+		pointfreeBusy = false;
+		const current = doc.getElementById("panel");
+		const pre = findById(current, "pointfree-result");
+		if (pre) {
+			pre.hidden = false;
+			if (result?.ok === true && typeof result.result === "string") {
+				pre.textContent = result.result;
+				pre.className = "pointfree-result";
+			} else {
+				const message = typeof result?.message === "string" && result.message !== "" ? result.message : "Pointfree could not read that expression.";
+				pre.textContent = message;
+				pre.className = "pointfree-result is-error";
+			}
+		}
+		const button = findById(current, "pointfree-run");
+		if (button) {
+			button.disabled = false;
+			button.removeAttribute?.("aria-busy");
+		}
 	}
 
 	function scratchToRun() {

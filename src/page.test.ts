@@ -558,6 +558,7 @@ describe("workshop page", () => {
 		render(page, unlocked);
 		expect(page.getElementById("run")?.hidden).toBe(true);
 		expect(find(page, "no-scaffold")?.textContent).toContain("no scaffold");
+		expect(find(page, "pointfree-input")).toBeUndefined();
 		expect(find(page, "scaffold-day")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.tag === "textarea")).toBe(false);
 	});
@@ -1028,6 +1029,7 @@ describe("workshop page", () => {
 			"scenario",
 			"rail-menu",
 			"hoogle-search",
+			"pointfree-box",
 			"rail-item",
 			"hackage-packages",
 			"rail-actions",
@@ -1057,7 +1059,15 @@ describe("workshop page", () => {
 		expect(query?.placeholder).toBe("Hoogle");
 		expect(query?.required).toBe(true);
 		expect(hoogle?.children.some((node) => node.type === "submit")).toBe(true);
-		const packages = rail?.children[4];
+		const pointfree = rail?.children[3];
+		expect(pointfree?.className).toBe("pointfree-box");
+		const expression = find(page, "pointfree-input") as (Node & { placeholder: string }) | undefined;
+		expect(expression?.tag).toBe("textarea");
+		expect(expression?.placeholder).toBe("f x = …");
+		expect(find(page, "pointfree-run")?.textContent).toBe("Pointfree");
+		expect(find(page, "pointfree-run")?.type).toBe("button");
+		expect(find(page, "pointfree-result")?.hidden).toBe(true);
+		const packages = rail?.children[5];
 		expect(packages?.tag).toBe("details");
 		expect(packages?.id).toBe("hackage-packages");
 		expect(packages?.open).toBeFalsy();
@@ -1077,7 +1087,7 @@ describe("workshop page", () => {
 		expect(links.some((node) => node.textContent === "ghc-9.14.1.20260731")).toBe(false);
 		expect(links.every((node) => node.href === `https://hackage.haskell.org/package/${node.textContent}`)).toBe(true);
 		expect(links.every((node) => node.target === "_blank" && node.rel === "noopener noreferrer")).toBe(true);
-		expect(rail?.children[5]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
+		expect(rail?.children[6]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(work?.children.map((node) => node.className ?? node.id)).toEqual(["cycle", "test-cases"]);
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
@@ -1102,7 +1112,19 @@ describe("workshop page", () => {
 		expect(page.getElementById("run")?.hidden).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(false);
 
+		const kept = find(page, "pointfree-input");
+		if (kept) kept.value = "f x = x + 1";
+		const shown = find(page, "pointfree-result");
+		if (shown) {
+			shown.hidden = false;
+			shown.textContent = "f = (+ 1)";
+			shown.className = "pointfree-result";
+		}
 		render(page, day, { view: "cases" });
+		expect(find(page, "pointfree-input")?.value).toBe("f x = x + 1");
+		expect(find(page, "pointfree-result")?.textContent).toBe("f = (+ 1)");
+		expect(find(page, "pointfree-result")?.hidden).toBe(false);
+		expect(find(page, "pointfree-result")?.className).toBe("pointfree-result");
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "Part 1 test cases")).toBe(true);
 		expect(find(page, "stub")).toBeUndefined();
 		expect(find(page, "part-1")?.checked).toBe(true);

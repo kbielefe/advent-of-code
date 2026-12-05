@@ -22,6 +22,7 @@ import {
 } from "./scaffold-accept";
 import { xaiImagine, xaiModel, type ImagineImage, type ModelComplete } from "./scaffold-model";
 import { recordGuess } from "./guess-http";
+import { runPointfree, type PointfreeResult } from "./pointfree";
 import { partArticle } from "./puzzle-html";
 import { listScratches, removeScratch, saveScratch } from "./scratch-http";
 import { scaffoldScope, type Guess, type Part, type Store } from "./store";
@@ -120,6 +121,8 @@ export type AppOptions = {
   vizDir?: string;
   /** Directory of `year/day/Solve.hs` and `Parse.hs`. When set, those files are the editor. */
   daysRoot?: string;
+  /** Converts one expression. Tests inject this. The default runs pointfree in the image. */
+  pointfree?: (source: string) => Promise<PointfreeResult> | PointfreeResult;
 };
 
 export function createApp(options: AppOptions): Server {
@@ -137,6 +140,7 @@ export function createApp(options: AppOptions): Server {
   let compiling = false;
   const liveStops = new Map<string, Map<ScaffoldStage, AbortController>>();
   const daysRoot = options.daysRoot ?? null;
+  const pointfree = options.pointfree ?? runPointfree;
   const watchers = new Set<ServerResponse>();
   const publishWatch = (event: { year: number; day: number; file: DayFileName; empty?: boolean }) => {
     const data = `data: ${JSON.stringify(event)}\n\n`;
@@ -175,7 +179,7 @@ export function createApp(options: AppOptions): Server {
   }
 
   return createServer((req, res) => {
-    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, vizDir, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops, daysRoot, openWatch).catch((error: unknown) => {
+    void handle(req, res, options.store, client, now, publicDir, wasiDir, answerWasm, vizDir, compile, options.model, modelFromKey, options.imagine, imagineFromKey, gate, liveStops, daysRoot, openWatch, pointfree).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : "The request failed.";
       sendJson(res, 400, { ok: false, message });
     });
@@ -212,6 +216,7 @@ async function handle(
   liveStops: Map<string, Map<ScaffoldStage, AbortController>>,
   daysRoot: string | null,
   openWatch: (req: IncomingMessage, res: ServerResponse) => void,
+  pointfree: (source: string) => Promise<PointfreeResult> | PointfreeResult,
 ): Promise<void> {
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   if (req.method === "GET" && url.pathname === "/api/watch") {
@@ -312,6 +317,13 @@ async function handle(
     } finally {
       held.release();
     }
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/api/pointfree") {
+    const body = await readJson(req, 16_384);
+    const source = field(body, "source");
+    if (typeof source !== "string") throw new Error("An expression is required.");
+    sendJson(res, 200, await pointfree(source));
     return;
   }
   if (req.method === "POST" && url.pathname === "/api/helpers") {

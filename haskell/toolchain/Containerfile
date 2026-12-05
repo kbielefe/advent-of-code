@@ -45,5 +45,11 @@ RUN chmod 755 /tmp/install-packages.sh \
     && /tmp/install-packages.sh \
     && rm -rf /tmp/aoc-packages /tmp/install-packages.sh
 
+# Native pointfree, for the workshop box under Hoogle. Not a wasm library.
+COPY install-pointfree.sh /tmp/install-pointfree.sh
+RUN chmod 755 /tmp/install-pointfree.sh \
+    && /tmp/install-pointfree.sh \
+    && rm -f /tmp/install-pointfree.sh
+
 ENTRYPOINT ["/usr/local/bin/with-env.sh"]
 CMD ["wasm32-wasi-ghc", "--version"]

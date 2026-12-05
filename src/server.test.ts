@@ -1242,6 +1242,28 @@ describe("workshop server", () => {
 			expect(calls).toBe(2);
 		}, { model });
 	});
+
+	test("pointfree converts one expression and reports a refusal", async () => {
+		await withServer(UNLOCK, recorder().get, async ({ base }) => {
+			expect(await post(base, "/api/pointfree", {})).toEqual({
+				status: 400,
+				body: { ok: false, message: "An expression is required." },
+			});
+			expect(await post(base, "/api/pointfree", { source: "  f x = x + 1  " })).toEqual({
+				status: 200,
+				body: { ok: true, result: "got:  f x = x + 1  " },
+			});
+			expect(await post(base, "/api/pointfree", { source: "nope" })).toEqual({
+				status: 200,
+				body: { ok: false, message: "Pointfree could not read that expression." },
+			});
+		}, {
+			pointfree(source) {
+				if (source === "nope") return { ok: false, message: "Pointfree could not read that expression." };
+				return { ok: true, result: `got:${source}` };
+			},
+		});
+	});
 });
 
 function recorder(handler: (url: string) => Promise<HttpResponse> = async () => ({ status: 404, body: "" })): {
@@ -1268,6 +1290,7 @@ async function withServer(
 		modelFromKey?: (apiKey: string) => ModelComplete;
 		imagine?: ImagineImage;
 		imagineFromKey?: (apiKey: string) => ImagineImage;
+		pointfree?: (source: string) => { ok: true; result: string } | { ok: false; message: string };
 	} = {},
 ): Promise<void> {
 	const dir = mkdtempSync(join(tmpdir(), "aoc-workshop-"));
@@ -1282,6 +1305,7 @@ async function withServer(
 		modelFromKey: extras.modelFromKey,
 		imagine: extras.imagine ?? (extras.imagineFromKey ? undefined : async () => PNG),
 		imagineFromKey: extras.imagineFromKey,
+		pointfree: extras.pointfree,
 	});
 	const running = await listen(server);
 	try {
