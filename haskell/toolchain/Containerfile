@@ -38,5 +38,12 @@ RUN chmod 755 /usr/local/bin/with-env.sh \
     && cp /tmp/REVISION /opt/ghc-wasm/REVISION \
     && rm -rf /tmp/meta /tmp/meta.tar.gz /tmp/REVISION
 
+# Hackage libraries for solutions. The ghc-wasm-meta layer stays cached.
+COPY packages /tmp/aoc-packages
+COPY install-packages.sh /tmp/install-packages.sh
+RUN chmod 755 /tmp/install-packages.sh \
+    && /tmp/install-packages.sh \
+    && rm -rf /tmp/aoc-packages /tmp/install-packages.sh
+
 ENTRYPOINT ["/usr/local/bin/with-env.sh"]
 CMD ["wasm32-wasi-ghc", "--version"]

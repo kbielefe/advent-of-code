@@ -1,0 +1,19 @@
+cabal-version: 3.0
+name: aoc-wasm-packages
+version: 0
+synopsis: Pins the Hackage libraries built into the wasm GHC image
+build-type: Simple
+
+-- Not installed. install-packages.sh builds only its dependencies, then
+-- removes this project. Solutions import those dependencies directly.
+library
+  exposed-modules: Aoc.Wasm.Packages
+  hs-source-dirs: src
+  build-depends:
+      base
+    , vector == 0.13.2.0
+    , hashable == 1.5.1.0
+    , unordered-containers == 0.2.21.1
+    , megaparsec == 9.8.3
+    , split == 0.2.5.1
+  default-language: Haskell2010

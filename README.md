@@ -29,6 +29,8 @@ haskell/compile haskell/answer/Answer.hs
 
 `haskell/compile FILE.hs` writes `FILE.wasm` next to the source. A file with `foreign export ccall` is linked as a WASI reactor. `Answer.answer` is one such function. Open http://127.0.0.1:4173/haskell after `npm start`. The page loads that wasm file with a WASI shim and shows the function's result.
 
+The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, and `split` 0.2.5.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
+
 ## Scaffold
 
 A day's Haskell lives in `advent.db`. The files are `Parse.hs`, `Solve.hs`, and `Export.hs`. Fixtures are rows in that database. A fixture is a full example, or a display-only intermediate call that is not compiled. Both sit in the same list. Stubs are `part1` and `part2`. A later scaffold replaces an unedited `Solve.hs` and leaves an edited one. This layout is not committed.
