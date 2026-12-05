@@ -12,6 +12,3 @@ advent.db-*
 # Wasm written by haskell/compile. The published site is the exception.
 *.wasm
 !docs/**/*.wasm
-
-# Local Solve.hs and Parse.hs. The workshop writes these from the database.
-haskell/days/
