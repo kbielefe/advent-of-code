@@ -1037,7 +1037,13 @@ describe("workshop page", () => {
 		expect(columns?.children.map((node) => node.className)).toEqual(["day-rail", "day-work"]);
 		const rail = columns?.children[0];
 		const work = columns?.children[1];
-		expect(rail?.children.map((node) => node.className)).toEqual(["scenario", "rail-menu", "hoogle-search", "rail-actions"]);
+		expect(rail?.children.map((node) => node.className)).toEqual([
+			"scenario",
+			"rail-menu",
+			"hoogle-search",
+			"hackage-packages",
+			"rail-actions",
+		]);
 		expect(rail?.children[1]?.children.map((node) => node.className)).toEqual(["part-choice", "view-tabs"]);
 		expect(walk(rail?.children[1]?.children[0] ?? null).flatMap((node) => (node.textContent ? [node.textContent] : []))).toEqual(["Part 1", "Part 2"]);
 		expect(rail?.children[1]?.children[1]?.children.map((node) => node.textContent)).toEqual(["Code", "Test"]);
@@ -1060,7 +1066,25 @@ describe("workshop page", () => {
 		expect(query?.placeholder).toBe("Hoogle");
 		expect(query?.required).toBe(true);
 		expect(hoogle?.children.some((node) => node.type === "submit")).toBe(true);
-		expect(rail?.children[3]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
+		const packages = rail?.children[3];
+		expect(packages?.tag).toBe("details");
+		expect(packages?.id).toBe("hackage-packages");
+		expect(packages?.open).toBeFalsy();
+		expect(packages?.children[0]?.tag).toBe("summary");
+		expect(packages?.children[0]?.textContent).toBe("Packages");
+		const links = walk(packages ?? null).filter((node) => node.tag === "a");
+		expect(links).toHaveLength(56);
+		expect(links.map((node) => node.textContent)).toEqual([...links.map((node) => node.textContent)].sort((a, b) => a.localeCompare(b)));
+		expect(links.map((node) => node.textContent)).toContain("base-4.22.1.0");
+		expect(links.map((node) => node.textContent)).toContain("vector-0.13.2.0");
+		expect(links.map((node) => node.textContent)).toContain("hashable-1.5.1.0");
+		expect(links.map((node) => node.textContent)).toContain("unordered-containers-0.2.21.1");
+		expect(links.map((node) => node.textContent)).toContain("megaparsec-9.8.3");
+		expect(links.map((node) => node.textContent)).toContain("split-0.2.5.1");
+		expect(links.some((node) => node.textContent === "ghc-9.14.1.20260731")).toBe(false);
+		expect(links.every((node) => node.href === `https://hackage.haskell.org/package/${node.textContent}`)).toBe(true);
+		expect(links.every((node) => node.target === "_blank" && node.rel === "noopener noreferrer")).toBe(true);
+		expect(rail?.children[4]?.children.map((node) => node.id)).toEqual(["scaffold-day", "picture-redo"]);
 		expect(find(page, "picture-redo")?.textContent).toBe("Make the picture");
 		expect(work?.children.map((node) => node.className ?? node.id)).toEqual([
 			"puzzle-title",
@@ -1572,6 +1596,7 @@ type Node = {
 	src: string;
 	href?: string;
 	target?: string;
+	rel?: string;
 	children: Node[];
 	attrs: Record<string, string>;
 	append: (...nodes: Node[]) => void;

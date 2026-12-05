@@ -362,6 +362,7 @@ export function render(doc, state, session = {}) {
 	const panel = doc.getElementById("panel");
 	const keptParser = parserChrome(panel);
 	const hoogle = readHoogle(doc);
+	const packagesOpen = readHackageOpen(doc);
 	panel.className = state.locked ? "card" : "bench-panel";
 	panel.replaceChildren();
 	if (state.locked) {
@@ -374,6 +375,7 @@ export function render(doc, state, session = {}) {
 		panel.append(dayPage(doc, state, session, scaffold, running));
 		restoreParserChrome(panel, keptParser);
 		restoreHoogle(doc, hoogle);
+		restoreHackageOpen(doc, packagesOpen);
 		if (typeof window !== "undefined") void startVisualization(doc, state, session);
 	}
 
@@ -652,6 +654,7 @@ function dayPage(doc, state, session, scaffold, running) {
 	const view = editorView(session, hasViz);
 	rail.append(railMenu(doc, scaffold, part, view, running, hasViz));
 	rail.append(hoogleSearch(doc));
+	rail.append(hackagePackages(doc));
 	const actions = railActions(doc);
 	for (const button of downloadButtons(doc, state, running)) actions.append(button);
 	if (state.canAddPart2) actions.append(part2Button(doc, session.scaffolding === true));
@@ -716,6 +719,103 @@ function hoogleSearch(doc) {
 	button.append(icon);
 	form.append(field, button);
 	return form;
+}
+
+/**
+ * Packages wasm32-wasi-ghc exposes, from `ghc-pkg list`. The hidden `ghc`
+ * package is left out. Versions match the image built from haskell/toolchain.
+ */
+const HACKAGE_PACKAGES = [
+	["array", "0.5.8.0"],
+	["base", "4.22.1.0"],
+	["binary", "0.8.9.3"],
+	["bytestring", "0.12.2.0"],
+	["Cabal", "3.16.1.0"],
+	["Cabal-syntax", "3.16.1.0"],
+	["case-insensitive", "1.2.2.0"],
+	["containers", "0.8"],
+	["deepseq", "1.5.2.0"],
+	["directory", "1.3.10.1"],
+	["exceptions", "0.10.12"],
+	["file-io", "0.1.5"],
+	["filepath", "1.5.5.0"],
+	["ghc-bignum", "1.4"],
+	["ghc-boot", "9.14.1.20260731"],
+	["ghc-boot-th", "9.14.1.20260731"],
+	["ghc-compact", "0.1.0.0"],
+	["ghc-experimental", "9.1401.0"],
+	["ghc-heap", "9.14.1.20260731"],
+	["ghc-internal", "9.1401.0"],
+	["ghc-platform", "0.1.0.0"],
+	["ghc-prim", "0.13.1"],
+	["ghc-toolchain", "0.1.0.0"],
+	["ghci", "9.14.1.20260731"],
+	["haddock-api", "2.33.0"],
+	["haddock-library", "1.11.0"],
+	["hashable", "1.5.1.0"],
+	["haskeline", "0.8.4.1"],
+	["hpc", "0.7.0.2"],
+	["integer-gmp", "1.1"],
+	["integer-logarithms", "1.0.5"],
+	["megaparsec", "9.8.3"],
+	["mtl", "2.3.1"],
+	["os-string", "2.0.8"],
+	["parsec", "3.1.18.0"],
+	["parser-combinators", "1.3.1"],
+	["pretty", "1.1.3.6"],
+	["primitive", "0.9.1.0"],
+	["process", "1.6.30.0"],
+	["rts", "1.0.3"],
+	["scientific", "0.3.10.0"],
+	["semaphore-compat", "2.0.1"],
+	["split", "0.2.5.1"],
+	["stm", "2.5.3.1"],
+	["system-cxx-std-lib", "1.0"],
+	["template-haskell", "2.24.0.0"],
+	["template-haskell-lift", "0.1.0.0"],
+	["template-haskell-quasiquoter", "0.1.0.0"],
+	["text", "2.1.4"],
+	["time", "1.15"],
+	["transformers", "0.6.3.0"],
+	["unix", "2.8.8.0"],
+	["unordered-containers", "0.2.21.1"],
+	["vector", "0.13.2.0"],
+	["vector-stream", "0.1.0.1"],
+	["xhtml", "3000.2.2.1"],
+];
+
+/** Installed packages, collapsed, under the Hoogle search. */
+function hackagePackages(doc) {
+	const details = doc.createElement("details");
+	details.id = "hackage-packages";
+	details.className = "hackage-packages";
+	const summary = doc.createElement("summary");
+	summary.textContent = "Packages";
+	const list = doc.createElement("ul");
+	for (const [name, version] of HACKAGE_PACKAGES) {
+		const item = doc.createElement("li");
+		const link = doc.createElement("a");
+		const id = `${name}-${version}`;
+		link.href = `https://hackage.haskell.org/package/${id}`;
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
+		link.textContent = id;
+		item.append(link);
+		list.append(item);
+	}
+	details.append(summary, list);
+	return details;
+}
+
+function readHackageOpen(doc) {
+	const list = doc.getElementById("hackage-packages");
+	return list?.open === true;
+}
+
+function restoreHackageOpen(doc, open) {
+	if (open !== true) return;
+	const list = doc.getElementById("hackage-packages");
+	if (list) list.open = true;
 }
 
 function readHoogle(doc) {

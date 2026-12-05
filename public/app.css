@@ -952,6 +952,51 @@ a.puzzle-title:hover {
 	background: #f3ecdf;
 }
 
+.hackage-packages {
+	margin: 0;
+	color: var(--color-muted);
+	font-size: var(--text-meta);
+	font-weight: 600;
+}
+
+.hackage-packages summary {
+	color: var(--color-christmas-green);
+	cursor: pointer;
+}
+
+.hackage-packages summary::marker {
+	color: var(--color-christmas-green);
+}
+
+.hackage-packages ul {
+	margin: 0.45rem 0 0;
+	padding: 0;
+	list-style: none;
+	max-height: 16rem;
+	overflow: auto;
+	font-family: var(--font-code);
+	font-size: var(--text-code);
+	font-weight: 400;
+	line-height: 1.45;
+}
+
+.hackage-packages a {
+	color: var(--color-ink);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+
+.hackage-packages a:hover {
+	color: var(--color-christmas-red);
+	text-decoration: underline;
+	text-decoration-thickness: 2px;
+}
+
+.hackage-packages a:focus-visible {
+	outline: 2px solid var(--color-christmas-gold);
+	outline-offset: 2px;
+}
+
 .puzzle-reading {
 	display: flex;
 	flex-direction: column;
