@@ -34,6 +34,7 @@ fi
 dir=$(dirname "$src")
 base=$(basename "$src")
 out="${base%.hs}.wasm"
+lib="$root/haskell/lib"
 
 # A foreign export is a browser entry point. Link a WASI reactor so the
 # page can call it after initialization. A file with no export stays a
@@ -77,9 +78,19 @@ EOF
     ghc_flags="-no-hs-main -optl-mexec-model=reactor -optl-Wl,--export=$list"
 fi
 
+# haskell/lib is on the import path for a day directory and for a
+# temporary directory the workshop writes. The mount is read-only.
+# Interface files go to -outputdir.
+lib_args=
+if [ -d "$lib" ]; then
+    lib_args="-v $lib:/aoc-lib:ro,Z"
+    ghc_flags="$ghc_flags -i/aoc-lib"
+fi
+
 # shellcheck disable=SC2086
 podman run --rm --network=none \
     -v "$dir:/work:Z" \
+    $lib_args \
     -w /work \
     "$image" \
     wasm32-wasi-ghc $ghc_flags -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"

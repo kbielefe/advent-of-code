@@ -31,6 +31,8 @@ haskell/compile haskell/answer/Answer.hs
 
 The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, and `extra` 1.8.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
 
+Modules shared by days live in `haskell/lib`. `haskell/compile` mounts that directory read-only and adds it to the import path, including when the workshop compiles a day from a temporary directory. A file `Search.hs` is `module Search`. A file `Aoc/Grid.hs` is `module Aoc.Grid`. A day imports it by that name.
+
 ## Scaffold
 
 A day's Haskell lives in `advent.db`. The files are `Parse.hs`, `Solve.hs`, and `Export.hs`. Fixtures are rows in that database. A fixture is a full example, or a display-only intermediate call that is not compiled. Both sit in the same list. Stubs are `part1` and `part2`. A later scaffold replaces an unedited `Solve.hs` and leaves an edited one. This layout is not committed.

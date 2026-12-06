@@ -10,7 +10,7 @@ haskell/compile haskell/hello/Main.hs
 haskell/compile haskell/answer/Answer.hs
 ```
 
-`haskell/compile` mounts the source file's directory and writes the `.wasm` file next to it. The container has no network, so a later compile reuses the image and does not download the toolchain.
+`haskell/compile` mounts the source file's directory and writes the `.wasm` file next to it. It also mounts `haskell/lib` read-only at `/aoc-lib` and passes `-i/aoc-lib`, so a day can import a module from that folder. The container has no network, so a later compile reuses the image and does not download the toolchain.
 
 The same image has a native `pointfree` 1.1.1.12 binary at `/usr/local/bin/pointfree`. The workshop box under Hoogle runs it. It is not a wasm library: Debian's GHC 9.6 builds it, then the compiler packages are removed. Rebuild the image after that script changes.
 
