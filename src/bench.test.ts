@@ -196,6 +196,49 @@ describe("fixture run", () => {
 		expect(result).toMatchObject({ reason: "pass", answer: "42", open: "small", stdout: "# small\n2\n\n# Official input\n42", stderr: "" });
 	});
 
+	test("the recorded time is only the official input", async () => {
+		const result = await executeBench(
+			{ fixtures: [{ name: "small", input: "1", expected: "2" }], official: "40", open: null },
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					return { ok: true, stdout: input === "40" ? "42" : "2", stderr: "", ms: input === "40" ? 1200 : 4 };
+				},
+			},
+		);
+		expect(result.officialMs).toBe(1200);
+
+		const failed = await executeBench(
+			{ fixtures: [{ name: "small", input: "1", expected: "2" }], official: "40", open: null },
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute(_wasm: string, input: string) {
+					if (input === "40") return { ok: false, stdout: "", stderr: "trapped", ms: 12 };
+					return { ok: true, stdout: "2", stderr: "", ms: 4 };
+				},
+			},
+		);
+		expect(failed).toMatchObject({ reason: "official", answer: null, officialMs: 12 });
+
+		const skipped = await executeBench(
+			{ fixtures: [{ name: "small", input: "1", expected: "9" }], official: "40", open: null },
+			{
+				async compile() {
+					return { ok: true, wasm: "mod" };
+				},
+				async execute() {
+					return { ok: false, stdout: "", stderr: "no", ms: 3 };
+				},
+			},
+		);
+		expect(skipped.reason).toBe("fixtures");
+		expect(skipped.officialMs).toBeUndefined();
+	});
+
 	test("an unchecked official input is left for later", async () => {
 		const seen: string[] = [];
 		const result = await executeBench(

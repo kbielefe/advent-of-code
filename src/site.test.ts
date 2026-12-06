@@ -88,12 +88,15 @@ describe("static day page", () => {
 
     render(page, { days: [day] }, {
       answers: {
-        1: { ok: true, stdout: "4\n", stderr: "" },
-        2: { ok: false, stdout: "", stderr: "trapped" },
+        1: { ok: true, stdout: "4\n", stderr: "", ms: 1200 },
+        2: { ok: false, stdout: "", stderr: "trapped", ms: 1 },
       },
     });
     expect(shown(page, "answer-1")?.textContent).toBe("4\n");
+    expect(shown(page, "answer-time-1")?.textContent).toBe("1.2 seconds");
+    expect(shown(page, "answer-time-1")?.getAttribute("aria-label")).toBe("Part 1 ran in 1.2 seconds");
     expect(shown(page, "answer-2")).toBeNull();
+    expect(shown(page, "answer-time-2")?.textContent).toBe("1 ms");
     expect(shown(page, "run-stderr")?.textContent).toBe("trapped");
     const result = walk(page.getElementById("panel")).find((node) => node.className === "run-result");
     expect(result?.children.map((node) => node.id || node.className)).toEqual(["input-block", "run-output", "answers"]);

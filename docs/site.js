@@ -1,3 +1,4 @@
+import { formatDuration } from "./duration.js";
 import { highlightHaskell } from "./highlight.js";
 import { renderSnow } from "./snow.js";
 import { runStdin } from "./wasm-run.js";
@@ -373,16 +374,30 @@ function answerList(doc, day, view) {
 	const stored = view.answers ?? {};
 	for (const part of day.parts ?? []) {
 		const result = stored[part];
-		if (!result || result.ok !== true) continue;
+		if (!result) continue;
+		const answer = result.ok === true && typeof result.stdout === "string" ? result.stdout : null;
+		const ran = formatDuration(result.ms);
+		if (answer === null && ran === "") continue;
 		const block = doc.createElement("section");
 		block.className = "answer-block";
 		const heading = doc.createElement("h2");
 		heading.textContent = `Part ${part}`;
-		const value = doc.createElement("p");
-		value.id = `answer-${part}`;
-		value.className = "answer-value";
-		value.textContent = typeof result.stdout === "string" ? result.stdout : "";
-		block.append(heading, value);
+		block.append(heading);
+		if (answer !== null) {
+			const value = doc.createElement("p");
+			value.id = `answer-${part}`;
+			value.className = "answer-value";
+			value.textContent = answer;
+			block.append(value);
+		}
+		if (ran !== "") {
+			const time = doc.createElement("p");
+			time.id = `answer-time-${part}`;
+			time.className = "answer-time";
+			time.textContent = ran;
+			time.setAttribute("aria-label", `Part ${part} ran in ${ran}`);
+			block.append(time);
+		}
 		list.append(block);
 	}
 	return list.children.length > 0 ? list : null;

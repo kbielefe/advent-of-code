@@ -257,6 +257,8 @@ describe("workshop server", () => {
 			expect(guesses).toContain("export function guessPanel");
 			const scratch = await fetch(`${base}/scratch.js`).then((response) => response.text());
 			expect(scratch).toContain("export function scratchPane");
+			const duration = await fetch(`${base}/duration.js`).then((response) => response.text());
+			expect(duration).toContain("export function formatDuration");
 			expect(http.calls).toEqual([]);
 		});
 	});

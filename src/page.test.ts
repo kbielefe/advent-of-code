@@ -623,6 +623,7 @@ describe("workshop page", () => {
 		expect(find(page, "stub")).toBeUndefined();
 		expect(walk(find(page, "source-path") ?? null).some((node) => node.textContent === "haskell/days/2025/3")).toBe(true);
 		expect(find(page, "official-status")?.textContent).toBe("Not run");
+		expect(find(page, "official-time")).toBeUndefined();
 		expect(find(page, "part-2")?.disabled).toBe(true);
 		expect(find(page, "part-1")?.disabled).toBe(false);
 		expect(find(page, "part-1")?.checked).toBe(true);
@@ -923,6 +924,7 @@ describe("workshop page", () => {
 			},
 		});
 		expect(find(page, "copy-answer")).toBeUndefined();
+		expect(find(page, "official-time")).toBeUndefined();
 		expect(walk(page.getElementById("panel")).some((node) => node.textContent === "The stub is still undefined.")).toBe(true);
 		expect(walk(page.getElementById("panel")).some((node) => node.className === "test-case" && walk(node).some((child) => child.textContent === "edge"))).toBe(
 			true,
@@ -939,11 +941,14 @@ describe("workshop page", () => {
 					stderr: "",
 					open: "small",
 					answer: "42",
+					officialMs: 1200,
 					fixtures: [{ name: "small", ok: true, actual: "1", why: "" }],
 				},
 			},
 		});
 		expect(find(page, "official-answer")?.textContent).toBe("42");
+		expect(find(page, "official-time")?.textContent).toBe("1.2 seconds");
+		expect(find(page, "official-time")?.getAttribute("aria-label")).toBe("Official input ran in 1.2 seconds");
 		expect(
 			walk(find(page, "copy-answer") ?? null)
 				.map((node) => node.textContent)
@@ -1092,6 +1097,7 @@ describe("workshop page", () => {
 		expect(work?.children.map((node) => node.className ?? node.id)).toEqual(["cycle", "test-cases"]);
 		expect(find(page, "puzzle-title")?.textContent).toBe("Widgets");
 		expect(find(page, "official-status")?.textContent).toBe("Not run");
+		expect(find(page, "official-time")).toBeUndefined();
 		expect(walk(find(page, "test-tally") ?? null).some((node) => node.textContent === "0 passed")).toBe(true);
 		expect(walk(work ?? null).some((node) => node.textContent === "description")).toBe(false);
 		expect(walk(work ?? null).some((node) => node.className === "part-html")).toBe(false);

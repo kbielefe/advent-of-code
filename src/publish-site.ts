@@ -165,7 +165,7 @@ export function publishSite(options: {
   }
   const siteModule = readFileSync(join(options.siteDir, "site.js"), "utf8").replaceAll("../public/", "./");
   built.push(textFile("site.js", siteModule));
-  for (const name of ["app.css", "snow.js", "favicon.svg", "highlight.js", "wasm-run.js"] as const) {
+  for (const name of ["app.css", "snow.js", "favicon.svg", "highlight.js", "wasm-run.js", "duration.js"] as const) {
     built.push(bytesFile(name, readFileSync(join(options.sharedDir, name))));
   }
   for (const name of readdirSync(options.wasiDir)) {

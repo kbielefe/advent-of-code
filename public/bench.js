@@ -27,7 +27,8 @@ export function judgeFixture(expected, run) {
  * A scratch input, when present, runs after that and does not replace the official result.
  * stdout and stderr join the runs that happened, each as "# name" and its stream.
  * compile() returns { ok, wasm } or { ok: false, reason, output, message }.
- * execute(wasm, input) returns { ok, stdout, stderr }.
+ * execute(wasm, input) returns { ok, stdout, stderr, ms? }.
+ * officialMs is that ms for the official input only.
  */
 export async function executeBench(spec, io) {
 	const compiled = await io.compile();
@@ -80,11 +81,20 @@ export async function executeBench(spec, io) {
 		const officialInput = switched ? `part\n${spec.official}` : spec.official;
 		const official = await io.execute(compiled.wasm, officialInput);
 		remember(runs, "Official input", official);
+		const officialMs = taken(official);
 		if (!official.ok) {
 			const judged = judgeFixture("", official);
-			result = { ok: true, reason: "official", output: judged.why, fixtures, open, answer: null };
+			result = { ok: true, reason: "official", output: judged.why, fixtures, open, answer: null, ...officialMs };
 		} else {
-			result = { ok: true, reason: "pass", output: "", fixtures, open, answer: official.stdout.trimEnd() };
+			result = {
+				ok: true,
+				reason: "pass",
+				output: "",
+				fixtures,
+				open,
+				answer: official.stdout.trimEnd(),
+				...officialMs,
+			};
 		}
 	}
 	const scratch = await runScratch(spec, io, compiled.wasm);
@@ -114,6 +124,12 @@ async function runScratch(spec, io, wasm) {
 		stdout: run.stdout ?? "",
 		stderr: run.stderr ?? "",
 	};
+}
+
+function taken(run) {
+	const ms = run?.ms;
+	if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return {};
+	return { officialMs: ms };
 }
 
 function remember(runs, name, run) {

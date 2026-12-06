@@ -46,6 +46,7 @@ const STATIC: Record<string, string> = {
   "/highlight.js": "highlight.js",
   "/scratch.js": "scratch.js",
   "/wasm-run.js": "wasm-run.js",
+  "/duration.js": "duration.js",
   "/snow.js": "snow.js",
   "/favicon.svg": "favicon.svg",
   "/scenario-placeholder.jpg": "scenario-placeholder.jpg",

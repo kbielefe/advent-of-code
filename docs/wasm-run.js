@@ -19,15 +19,19 @@ export async function runStdin(bytes, stdin) {
 	});
 	let code = 1;
 	let trapped = "";
+	// Loading the module is not part of the run.
+	const started = performance.now();
 	try {
 		code = wasi.start(instance);
 	} catch (error) {
 		trapped = error instanceof Error ? error.message : "The wasm module trapped.";
 	}
+	const ms = performance.now() - started;
 	return {
 		ok: code === 0 && trapped === "",
 		stdout: new TextDecoder().decode(concat(stdout)),
 		stderr: trapped || new TextDecoder().decode(concat(stderr)),
+		ms,
 	};
 }
 

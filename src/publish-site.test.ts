@@ -77,6 +77,7 @@ describe("publish site", () => {
       expect(readFileSync(join(out, "site.js"), "utf8")).toContain("./highlight.js");
       expect(readFileSync(join(out, "site.js"), "utf8")).not.toContain("../public/");
       expect(readFileSync(join(out, "wasi/index.js"), "utf8")).toContain("shim");
+      expect(readFileSync(join(out, "duration.js"), "utf8")).toContain("duration.js");
       const tree = readFileSync(join(out, "catalog.json"), "utf8");
       expect(tree).not.toContain("draw");
       expect(() => readFileSync(join(out, "2025/1/Draw.js"))).toThrow();
@@ -212,7 +213,7 @@ function scaffoldSite(dir: string): string {
 function scaffoldShared(dir: string): string {
   const shared = join(dir, "public");
   mkdirSync(shared, { recursive: true });
-  for (const name of ["app.css", "snow.js", "favicon.svg", "highlight.js", "wasm-run.js"]) {
+  for (const name of ["app.css", "snow.js", "favicon.svg", "highlight.js", "wasm-run.js", "duration.js"]) {
     writeFileSync(join(shared, name), `/* ${name} */\n`);
   }
   return shared;

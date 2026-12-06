@@ -1,4 +1,5 @@
 import { executeBench } from "./bench.js";
+import { formatDuration } from "./duration.js";
 import { guessPanel } from "./guesses.js";
 import { highlightHaskell } from "./highlight.js";
 import { officialFailure, officialLabel, officialStatus, testTally } from "./tally.js";
@@ -1040,6 +1041,8 @@ function cycleBar(doc, scaffold, session, part, state, heading) {
 	statusRow.append(statusText);
 	const answer = result?.reason === "pass" && typeof result.answer === "string" ? result.answer : null;
 	if (answer !== null) statusRow.append(officialAnswer(doc, answer));
+	const time = officialTime(doc, result);
+	if (time) statusRow.append(time);
 	bar.append(statusRow);
 	const why = officialFailure(result, guesses);
 	if (why !== "") {
@@ -1067,6 +1070,17 @@ function cycleBar(doc, scaffold, session, part, state, heading) {
 	bar.append(tools);
 	bar.append(outputWindow(doc, result, session.outputOpen === true));
 	return bar;
+}
+
+function officialTime(doc, result) {
+	const label = formatDuration(result?.officialMs);
+	if (label === "") return null;
+	const node = doc.createElement("p");
+	node.id = "official-time";
+	node.className = "official-time";
+	node.textContent = label;
+	node.setAttribute("aria-label", `Official input ran in ${label}`);
+	return node;
 }
 
 function officialAnswer(doc, answer) {

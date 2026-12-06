@@ -889,6 +889,15 @@ main.is-picturing .thinking-stage.is-active .thinking {
 	color: var(--color-muted);
 }
 
+.official-time {
+	margin: 0;
+	color: var(--color-muted);
+	font-family: var(--font-reading);
+	font-size: var(--text-label);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
 .official-why {
 	margin: 0;
 	color: var(--color-christmas-red);

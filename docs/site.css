@@ -227,3 +227,12 @@ a.puzzle-title:hover {
 .answer-block .answer-value {
 	margin: 0;
 }
+
+.answer-time {
+	margin: 0.35rem 0 0;
+	color: var(--color-muted);
+	font-family: var(--font-reading);
+	font-size: var(--text-meta);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
