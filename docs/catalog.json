@@ -65,6 +65,17 @@
       ],
       "picture": "2026/5/picture.jpg",
       "viz": null
+    },
+    {
+      "year": 2026,
+      "day": 6,
+      "title": "Obscured Airfield",
+      "parts": [
+        1,
+        2
+      ],
+      "picture": "2026/6/picture.jpg",
+      "viz": null
     }
   ]
 }
