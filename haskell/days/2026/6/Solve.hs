@@ -1,7 +1,7 @@
 module Solve where
 
 import Parse
-import AoC.BFS (bfs)
+import AoC.Graph (bfs)
 import Data.List (find, nub, sort)
 import Data.Maybe (fromJust)
 import Data.Tuple.Extra (snd3, thd3)

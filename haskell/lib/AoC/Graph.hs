@@ -1,7 +1,8 @@
-module AoC.BFS where
+module AoC.Graph where
 
 import Data.Hashable (Hashable)
 import Data.Sequence (Seq (..), (><))
+import Data.Tuple.Extra (fst3)
 import qualified Data.Foldable as F
 import qualified Data.HashSet  as HS
 import qualified Data.Sequence as Seq
@@ -35,3 +36,26 @@ bfs getNeighbors goDeeper goal updateState updatePath initialState initialPath i
         newNeighbors = flip HS.difference alreadyQueued $ HS.difference (getNeighbors state path node) newVisited
         newQueue = if goDeeper state path node then newNeighborsQueue >< rest else rest
       otherwise -> (visited, state, Nothing)
+
+toposort :: Hashable n =>
+  (g -> HS.HashSet n)         -- ^ All graph nodes with in-degree zero
+  -> (g -> HS.HashSet n -> g) -- ^ Remove nodes from the graph (and update in-degree)
+  -> g                        -- ^ The initial graph
+  -> [n]                      -- ^ Nodes in (one undefined) topological order.
+toposort inDegreeZero removeNodes = helper HS.empty where
+    helper visited graph = case HS.toList nodes of
+        [] -> []
+        list -> list ++ helper (HS.union visited nodes) (removeNodes graph nodes)
+      where
+        nodes = HS.difference (inDegreeZero graph) visited
+
+reachable :: Hashable n =>
+    (n -> HS.HashSet n) -- ^ return a node's neighbors
+    -> n                -- ^ initial node
+    -> HS.HashSet n     -- ^ all nodes reachable from the initial node (including the initial node)
+reachable getNeighbors = fst3 . bfs neighbors goDeeper goal updateState updatePath () () where
+    neighbors _ _ n = getNeighbors n
+    goDeeper _ _ _ = True
+    goal _ _ _ = False
+    updateState _ _ _ = ()
+    updatePath _ _ _ = ()
