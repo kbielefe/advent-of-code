@@ -6,6 +6,7 @@ import Data.Tuple.Extra (fst3)
 import qualified Data.Foldable as F
 import qualified Data.HashSet  as HS
 import qualified Data.Sequence as Seq
+import Debug.Trace
 
 -- | Breadth-first search for general-purpose use
 --  
@@ -42,12 +43,9 @@ toposort :: Hashable n =>
   -> (g -> HS.HashSet n -> g) -- ^ Remove nodes from the graph (and update in-degree)
   -> g                        -- ^ The initial graph
   -> [n]                      -- ^ Nodes in (one undefined) topological order.
-toposort inDegreeZero removeNodes = helper HS.empty where
-    helper visited graph = case HS.toList nodes of
+toposort inDegreeZero removeNodes graph = case HS.toList (inDegreeZero graph) of
         [] -> []
-        list -> list ++ helper (HS.union visited nodes) (removeNodes graph nodes)
-      where
-        nodes = HS.difference (inDegreeZero graph) visited
+        list -> list ++ toposort inDegreeZero removeNodes (removeNodes graph (HS.fromList list))
 
 reachable :: Hashable n =>
     (n -> HS.HashSet n) -- ^ return a node's neighbors

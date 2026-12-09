@@ -4,6 +4,7 @@ data Instr
   = At Int Int
   | Offset Int Int String
   | Between String String
+  | Twice String String -- Not in input, but derived from `Between` later
   deriving (Eq, Show)
 
 type Input = [(String, Instr)]

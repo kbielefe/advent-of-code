@@ -40,6 +40,7 @@ calculate instructions values node = case HM.lookup node instructions of
 answer :: String -> Input -> String
 answer from input = format $ HM.lookup from values where
     format (Just (x, y)) = (show x) ++ "," ++ (show y)
+    format Nothing = "Nothing"
     values = foldl' (calculate inputMap) HM.empty topo
     topo = shovelTopo reverseMap
     inputMap = HM.fromList input
