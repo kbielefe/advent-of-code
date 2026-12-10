@@ -39,13 +39,18 @@ bfs getNeighbors goDeeper goal updateState updatePath initialState initialPath i
       otherwise -> (visited, state, Nothing)
 
 toposort :: Hashable n =>
-  (g -> HS.HashSet n)         -- ^ All graph nodes with in-degree zero
-  -> (g -> HS.HashSet n -> g) -- ^ Remove nodes from the graph (and update in-degree)
-  -> g                        -- ^ The initial graph
-  -> [n]                      -- ^ Nodes in (one undefined) topological order.
-toposort inDegreeZero removeNodes graph = case HS.toList (inDegreeZero graph) of
-        [] -> []
-        list -> list ++ toposort inDegreeZero removeNodes (removeNodes graph (HS.fromList list))
+  (n -> HS.HashSet n) -- ^ Neighbors of the node
+  -> n                -- ^ The root node (last in the order)
+  -> [n]              -- ^ Nodes in (one undefined) topological order.
+toposort neighbors node = helper (HS.singleton node) (Seq.singleton node) [] where
+    helper queued queue accum = case queue of
+        rest :|> node -> helper newQueued newQueue newAccum where
+            newNeighbors = (neighbors node) `HS.difference` queued
+            newNeighborsQueue = Seq.fromList $ HS.toList newNeighbors
+            newQueued = newNeighbors `HS.union` queued
+            newQueue = newNeighborsQueue >< rest
+            newAccum = node : accum
+        otherwise -> accum
 
 reachable :: Hashable n =>
     (n -> HS.HashSet n) -- ^ return a node's neighbors
