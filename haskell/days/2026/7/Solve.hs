@@ -1,54 +1,53 @@
 module Solve where
 
 import Parse
-import AoC.Graph (toposort, reachable)
-import Data.Maybe (fromJust)
-import Data.Tuple (swap)
+import Control.Applicative (asum)
+import Data.Maybe (fromMaybe)
 import qualified Data.HashSet      as HS
 import qualified Data.HashMap.Lazy as HM
 import Debug.Trace
 
-reachableFrom :: String -> HM.HashMap String Instr -> HS.HashSet String
-reachableFrom from input = reachable neighbors from where
-    neighbors n = HS.fromList $ maybe [] deps $ HM.lookup n input
+type Instructions = HM.HashMap String [Instr]
+type Result = Maybe (Int, Int)
+type Visited = HS.HashSet String
 
-deps :: Instr -> [String]
-deps (At _ _)       = []
-deps (Offset _ _ x) = [x]
-deps (Between x y)  = [x, y]
+normalizeInput :: Input -> Instructions
+normalizeInput input = HM.fromListWith (++) locations where
+    locations = concatMap location input
+    location (from, At x y) = [(from, [At x y])]
+    location (from, Offset x y to) = [(from, [Offset x y to]), (to, [Offset (negate x) (negate y) from])]
+    location (from, Between a b) = [(from, [Between a b]), (a, [Twice b from]), (b, [Twice a from])]
 
-shovelTopo :: HM.HashMap String [String] -> [String]
-shovelTopo input = toposort inDegreeZero removeNodes input where
-    inDegreeZero graph = keys `HS.difference` values where
-        keys = HS.fromList $ HM.keys graph
-        values = HS.fromList $ concat $ HM.elems graph
-    removeNodes graph nodes = HS.foldl' (flip HM.delete) graph nodes
+calculateInstr :: Visited -> Instructions -> Instr -> Result
+calculateInstr visited instructions instr = case instr of
+    At x y ->
+        Just (x, y)
+    Offset x y to -> do
+        (toX, toY) <- calculate visited instructions to
+        return (toX + x, toY + y)
+    Between a b -> do
+        (ax, ay) <- calculate visited instructions a
+        (bx, by) <- calculate visited instructions b
+        return ((ax + bx) `div` 2, (ay + by) `div` 2)
+    Twice a b -> do
+        (ax, ay) <- calculate visited instructions a
+        (bx, by) <- calculate visited instructions b
+        return (2 * bx - ax, 2 * by - ay)
 
-calculate :: HM.HashMap String Instr -> HM.HashMap String (Int, Int) -> String -> HM.HashMap String (Int, Int)
-calculate instructions values node = case HM.lookup node instructions of
-    Just (At x y)          -> HM.insert node (x, y) values
-    Just (Offset x y from) -> HM.insert node withOffset values where
-        (fx, fy) = fromJust $ HM.lookup from values
-        withOffset = (fx + x, fy + y)
-    Just (Between a b)     -> HM.insert node value values where
-        between x y = (x + y) `div` 2
-        value = (between ax bx, between ay by)
-        (ax, ay) = fromJust $ HM.lookup a values
-        (bx, by) = fromJust $ HM.lookup b values
-    Nothing -> traceShow (node, values) values
+calculate :: Visited -> Instructions -> String -> Result
+calculate visited _ from | HS.member from visited = Nothing
+calculate visited instructions from = do
+    instrs <- HM.lookup from instructions
+    result <- asum $ map (calculateInstr (HS.insert from visited) instructions) instrs
+    return result
+
+format :: Result -> String
+format (Just (x, y)) = (show x) ++ "," ++ (show y)
+format Nothing = "No solution found"
 
 answer :: String -> Input -> String
-answer from input = format $ HM.lookup from values where
-    format (Just (x, y)) = (show x) ++ "," ++ (show y)
-    format Nothing = "Nothing"
-    values = foldl' (calculate inputMap) HM.empty topo
-    topo = shovelTopo reverseMap
-    inputMap = HM.fromList input
-    reachableNodes = reachableFrom from $ inputMap
-    reachableInputMap = HM.filterWithKey inReachableNodes inputMap
-    inReachableNodes k _ = HS.member k reachableNodes
-    reverseMap = HM.fromListWith (++) $ (from, []) : (concatMap reverseDeps (HM.toList reachableInputMap))
-    reverseDeps (name, instr) = map (,[name]) $ deps instr
+answer from input = format $ calculate HS.empty instructions from where
+    instructions = normalizeInput input
 
 part1 :: Input -> String
 part1 = answer "SHOVEL"
