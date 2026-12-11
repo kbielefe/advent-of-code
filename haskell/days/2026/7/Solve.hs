@@ -21,7 +21,7 @@ normalizeInput input = HM.fromListWith (++) locations where
     location (from, Between a b) = [(from, [Between a b]), (a, [Twice b from]), (b, [Twice a from])]
 
 calculateInstr :: Results -> Instructions -> Instr -> Result
-calculateInstr results instructions instr = traceShow (instr, result) result where
+calculateInstr results instructions instr = result where
     result = case instr of
         At x y ->
             Just (x, y)
