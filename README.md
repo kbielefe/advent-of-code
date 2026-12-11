@@ -36,6 +36,14 @@ haskell/compile haskell/hello/Main.hs
 
 `haskell/compile FILE.hs` typechecks the file. When the module defines `main`, it also writes an x86-64 executable next to the source. The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, and `extra` 1.8.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
 
+`./run YEAR DAY official` reads that official input from `advent.db` and writes it to `YEAR/DAY/Solve` on stdin. `./run YEAR DAY scratch NAME` does the same for a named scratch input. The executable has to exist already.
+
+```sh
+haskell/compile 2026/8/Solve.hs
+./run 2026 8 scratch abcde
+./run 2026 8 official
+```
+
 Modules shared by days live in `haskell/lib`. `haskell/compile` mounts that directory read-only and adds it to the import path. A file `Search.hs` is `module Search`. A file `Aoc/Grid.hs` is `module Aoc.Grid`. A day imports it by that name.
 
 ## Pages

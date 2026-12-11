@@ -1,0 +1,104 @@
+#!/bin/sh
+# Feed one stored input to a day's Solve executable.
+# Usage: run YEAR DAY official
+#        run YEAR DAY scratch NAME
+set -eu
+
+root=$(CDPATH= cd "$(dirname "$0")" && pwd)
+db="$root/advent.db"
+
+usage() {
+    echo "usage: run YEAR DAY official" >&2
+    echo "       run YEAR DAY scratch NAME" >&2
+    exit 2
+}
+
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+    usage
+fi
+
+year=$1
+day=$2
+kind=$3
+name=${4-}
+
+case "$year" in
+    ''|*[!0-9]*)
+        echo "year must be an integer" >&2
+        exit 2
+        ;;
+esac
+case "$day" in
+    ''|*[!0-9]*)
+        echo "day must be an integer" >&2
+        exit 2
+        ;;
+esac
+
+case "$kind" in
+    official)
+        if [ "$#" -ne 3 ]; then
+            echo "official takes no name" >&2
+            exit 2
+        fi
+        name=
+        ;;
+    scratch)
+        if [ "$#" -ne 4 ] || [ -z "$name" ]; then
+            echo "scratch needs a name" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        echo "kind must be official or scratch" >&2
+        exit 2
+        ;;
+esac
+
+# printf has no trailing newline, so wc -l is 0 unless the name itself contains one.
+# A command substitution cannot hold the newline: it strips trailing ones.
+if [ "$(printf '%s' "$name" | wc -l)" -ne 0 ]; then
+    echo "name must be one line" >&2
+    exit 2
+fi
+
+solve="$root/$year/$day/Solve"
+if [ ! -x "$solve" ]; then
+    echo "no executable: $year/$day/Solve" >&2
+    echo "compile it with: haskell/compile $year/$day/Solve.hs" >&2
+    exit 1
+fi
+if [ ! -f "$db" ]; then
+    echo "no database: $db" >&2
+    exit 1
+fi
+
+# Single-quoted SQL literal. An embedded quote is doubled.
+sql_quote() {
+    printf "'"
+    printf '%s' "$1" | sed "s/'/''/g"
+    printf "'"
+}
+
+qname=$(sql_quote "$name")
+qkind=$(sql_quote "$kind")
+where="year = $year AND day = $day AND kind = $qkind AND name = $qname"
+# -newline '' keeps a body exact. The default row separator would add a newline.
+query() {
+    sqlite3 -readonly -batch -noinit -bail -list -newline '' "$db" "$1"
+}
+
+found=$(query "SELECT count(*) FROM inputs WHERE $where;")
+if [ "$found" != 1 ]; then
+    if [ "$kind" = official ]; then
+        echo "no official input for $year day $day" >&2
+    else
+        echo "no scratch input $qname for $year day $day" >&2
+    fi
+    exit 1
+fi
+
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+query "SELECT body FROM inputs WHERE $where;" > "$tmp"
+"$solve" < "$tmp"
