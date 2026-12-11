@@ -1,11 +1,12 @@
 #!/bin/sh
-# Compile one Haskell file to wasm with the pinned Podman image.
+# Compile one Haskell file with Debian's x86-64 GHC in the Podman image.
 # Usage: haskell/compile FILE.hs
-# Writes FILE.wasm in the same directory.
+# A module that defines main is linked to an executable next to the source.
+# A module without main is typechecked.
 set -eu
 root=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
-rev=$(awk 'NR==1 { print; exit }' "$root/haskell/toolchain/REVISION")
-image="localhost/aoc-ghc-wasm:$rev"
+ver=$(awk 'NR==1 { print; exit }' "$root/haskell/toolchain/VERSION")
+image="localhost/aoc-ghc:$ver"
 
 if [ "$#" -ne 1 ]; then
     echo "usage: haskell/compile FILE.hs" >&2
@@ -33,49 +34,42 @@ fi
 
 dir=$(dirname "$src")
 base=$(basename "$src")
-out="${base%.hs}.wasm"
+stem="${base%.hs}"
 lib="$root/haskell/lib"
 
-# A foreign export is a browser entry point. Link a WASI reactor so the
-# page can call it after initialization. A file with no export stays a
-# WASI command, which is what wasmtime runs.
-exports=$(awk '
+# The first module declaration names the module. A file with none is Main.
+module=$(awk '
     {
         line = $0
         sub(/--.*/, "", line)
     }
-    line ~ /foreign[[:space:]]+export[[:space:]]+ccall/ {
-        rest = line
-        sub(/.*foreign[[:space:]]+export[[:space:]]+ccall[[:space:]]+/, "", rest)
-        if (substr(rest, 1, 1) == "\"") {
-            name = rest
-            sub(/^"/, "", name)
-            sub(/".*/, "", name)
-        } else {
-            name = rest
-            sub(/[[:space:]].*/, "", name)
-        }
-        if (name != "") print name
+    line ~ /^module[[:space:]]+/ {
+        name = line
+        sub(/^module[[:space:]]+/, "", name)
+        sub(/[[:space:](].*/, "", name)
+        if (name != "") { print name; exit }
     }
+' "$src")
+if [ -z "$module" ]; then
+    module=Main
+fi
+# A Haskell module name is letters, digits, underscore, dot, and apostrophe.
+if printf '%s\n' "$module" | grep -q "[^A-Za-z0-9._']"; then
+    echo "module name has unexpected characters: $module" >&2
+    exit 2
+fi
+
+has_main=$(awk '
+    {
+        line = $0
+        sub(/--.*/, "", line)
+    }
+    line ~ /^main[[:space:]]*(::|=)/ { print "yes"; exit }
 ' "$src")
 
 ghc_flags=
-if [ -n "$exports" ]; then
-    list=hs_init
-    while IFS= read -r name; do
-        [ -n "$name" ] || continue
-        case $name in
-            *[!A-Za-z0-9_]*)
-                echo "export name must be letters, digits, and underscores: $name" >&2
-                exit 2
-                ;;
-        esac
-        list="$list,--export=$name"
-    done << EOF
-$exports
-EOF
-    # GHC 9.14 still requires Main.main, so a reactor module cannot be Main.
-    ghc_flags="-no-hs-main -optl-mexec-model=reactor -optl-Wl,--export=$list"
+if [ -n "$has_main" ] && [ "$module" != "Main" ]; then
+    ghc_flags="-main-is ${module}.main"
 fi
 
 # haskell/lib is on the import path for a day directory. The mount is read-only.
@@ -87,12 +81,30 @@ if [ -d "$lib" ]; then
 fi
 
 # shellcheck disable=SC2086
-podman run --rm --network=none \
-    -v "$dir:/work:Z" \
-    $lib_args \
-    -w /work \
-    "$image" \
-    wasm32-wasi-ghc $ghc_flags -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"
-
-test -s "$dir/$out"
-echo "$dir/$out"
+if [ -n "$has_main" ]; then
+    out="$stem"
+    podman run --rm --network=none \
+        -v "$dir:/work:Z" \
+        $lib_args \
+        -w /work \
+        "$image" \
+        ghc $ghc_flags -outputdir /tmp/ghc-out -o "/work/$out" "/work/$base"
+    test -x "$dir/$out"
+    # ELFCLASS64 and EM_X86_64 (62) at offset 18.
+    set -- $(od -An -t u1 -N 20 "$dir/$out")
+    # ${19} is the 19th byte. $19 would be $1 with a literal 9 appended.
+    if [ "$1" -ne 127 ] || [ "$2" -ne 69 ] || [ "$3" -ne 76 ] || [ "$4" -ne 70 ] \
+        || [ "$5" -ne 2 ] || [ "${19}" -ne 62 ]; then
+        echo "not an x86-64 executable: $dir/$out" >&2
+        exit 1
+    fi
+    echo "$dir/$out"
+else
+    podman run --rm --network=none \
+        -v "$dir:/work:Z" \
+        $lib_args \
+        -w /work \
+        "$image" \
+        ghc $ghc_flags -fno-code -outputdir /tmp/ghc-out "/work/$base"
+    echo "typechecked $src"
+fi

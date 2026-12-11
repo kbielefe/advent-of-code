@@ -2,8 +2,8 @@ packages: .
 index-state: 2026-12-04T00:00:00Z
 
 -- These are the Hackage units the image build compiles in. The six libraries
--- a solution imports are named in aoc-wasm-packages.cabal. The rest are the
--- dependencies that plan selected at this index-state.
+-- a solution imports are named in aoc-packages.cabal. The rest are the
+-- dependencies that plan selects at this index-state.
 constraints:
   vector == 0.13.2.0,
   vector-stream == 0.1.0.1,
@@ -18,7 +18,3 @@ constraints:
   case-insensitive == 1.2.2.0,
   extra == 1.8.1,
   clock == 0.8.4
-
-package *
-  shared: False
-  library-for-ghci: False

@@ -22,18 +22,19 @@ haskell/cli/aoc download 2026 7
 haskell/cli/aoc download 2026 7 --part 2
 ```
 
-`session` reads the hex cookie value from stdin and stores it. A download does not ask for it. `AOC_NOW` set to an ISO time is the clock those commands use. Build the program with `haskell/cli/build.sh`. That uses Podman and Debian's GHC. It does not change the wasm image.
+`session` reads the hex cookie value from stdin and stores it. A download does not ask for it. `AOC_NOW` set to an ISO time is the clock those commands use. Build the program with `haskell/cli/build.sh`. That uses Podman and Debian's GHC. It does not change the puzzle-compiler image.
 
 ## Haskell
 
-Puzzle code compiles inside a Podman image. The host installs Podman and builds that image. It does not install Nix, GHCup, ghc-wasm-meta, or any other piece of the GHC toolchain, and it does not need a `~/.ghc-wasm` directory. The pinned commit and the build command are in `haskell/toolchain`.
+Puzzle code compiles inside a Podman image. The host installs Podman and builds that image. It does not install GHC. The image is Debian's x86-64 GHC, pinned in `haskell/toolchain`.
 
 ```sh
 haskell/toolchain/build.sh
 haskell/compile 2026/1/Solve.hs
+haskell/compile haskell/hello/Main.hs
 ```
 
-`haskell/compile FILE.hs` writes `FILE.wasm` next to the source. The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, and `extra` 1.8.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
+`haskell/compile FILE.hs` typechecks the file. When the module defines `main`, it also writes an x86-64 executable next to the source. The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, and `extra` 1.8.1. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
 
 Modules shared by days live in `haskell/lib`. `haskell/compile` mounts that directory read-only and adds it to the import path. A file `Search.hs` is `module Search`. A file `Aoc/Grid.hs` is `module Aoc.Grid`. A day imports it by that name.
 

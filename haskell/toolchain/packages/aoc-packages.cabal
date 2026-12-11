@@ -1,13 +1,13 @@
 cabal-version: 3.0
-name: aoc-wasm-packages
+name: aoc-packages
 version: 0
-synopsis: Pins the Hackage libraries built into the wasm GHC image
+synopsis: Pins the Hackage libraries built into the GHC image
 build-type: Simple
 
 -- Not installed. install-packages.sh builds only its dependencies, then
 -- removes this project. Solutions import those dependencies directly.
 library
-  exposed-modules: Aoc.Wasm.Packages
+  exposed-modules: Aoc.Packages
   hs-source-dirs: src
   build-depends:
       base

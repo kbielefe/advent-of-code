@@ -40,7 +40,7 @@ The public page uses the Workshop wordmark. A different name for the site is sti
 
 The only adventofcode.com requests are GET of a day's page, at most once per part, and GET of that day's input, at most once. No submit, no leaderboard, no polling, no other path, no other host. There is no automatic retry. A 429, a `Retry-After` header, or a spent `RateLimit` header is honored, and that wait survives a restart. The two GETs are not spaced by a fixed timer. The User-Agent names Karl and this tool.
 
-The host installs Podman and builds the repo's GHC wasm image. It does not install ghc-wasm-meta, Nix, GHCup, or a `~/.ghc-wasm` toolchain. Compiling a day mounts the source and writes a wasm artifact. The download CLI is a separate native program built with Debian's GHC inside Podman.
+The host installs Podman and builds the repo's GHC image. That image is Debian's x86-64 GHC. Compiling a day mounts the source. A module that defines `main` is linked to an x86-64 executable. The download CLI is a separate program built with Debian's GHC inside Podman.
 
 Private leaderboards are out of scope.
 

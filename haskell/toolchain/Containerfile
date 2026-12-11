@@ -1,55 +1,38 @@
-# GHC's wasm backend, installed from the ghc-wasm-meta commit in ./REVISION.
-# The host runs this image with Podman. It does not need Nix, GHCup, or ~/.ghc-wasm.
-FROM docker.io/library/debian:trixie-slim
+# Debian's x86-64 GHC. The host runs this image with Podman.
+# It does not install a compiler on the host.
+FROM --platform=linux/amd64 docker.io/library/debian:trixie-slim
+
+ARG GHC_VERSION=9.6.6
+
+ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        bash \
         build-essential \
         ca-certificates \
-        curl \
-        jq \
-        libgmp10 \
-        libncurses6 \
-        libtinfo6 \
-        python3 \
-        unzip \
-        xz-utils \
-        zstd \
-    && rm -rf /var/lib/apt/lists/*
+        cabal-install \
+        ghc \
+        libffi-dev \
+        libgmp-dev \
+        pkg-config \
+        zlib1g-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && ghc --numeric-version | grep -qx "$GHC_VERSION" \
+    && ghc -e 'if System.Info.arch == "x86_64" then pure () else fail System.Info.arch'
 
-COPY REVISION /tmp/REVISION
 COPY with-env.sh /usr/local/bin/with-env.sh
 
-# setup.sh downloads the bindists named by that commit's autogen.json and
-# installs wasm32-wasi-ghc and wasm32-wasi-cabal under /opt/ghc-wasm.
-RUN chmod 755 /usr/local/bin/with-env.sh \
-    && rev=$(awk 'NR==1 { print; exit }' /tmp/REVISION) \
-    && echo "$rev" | grep -Eq '^[0-9a-f]{40}$' \
-    && curl -fsSL --retry 5 \
-        "https://gitlab.haskell.org/api/v4/projects/haskell-wasm%2Fghc-wasm-meta/repository/archive.tar.gz?sha=${rev}" \
-        -o /tmp/meta.tar.gz \
-    && mkdir -p /tmp/meta \
-    && tar -xzf /tmp/meta.tar.gz -C /tmp/meta --strip-components=1 \
-    && export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
-    && export PUPPETEER_SKIP_DOWNLOAD=1 \
-    && export PREFIX=/opt/ghc-wasm \
-    && export FLAVOUR=9.14 \
-    && bash /tmp/meta/setup.sh \
-    && cp /tmp/REVISION /opt/ghc-wasm/REVISION \
-    && rm -rf /tmp/meta /tmp/meta.tar.gz /tmp/REVISION
-
-# Hackage libraries for solutions. The ghc-wasm-meta layer stays cached.
+# Hackage libraries for solutions. The compiler layer stays cached.
 COPY packages /tmp/aoc-packages
 COPY install-packages.sh /tmp/install-packages.sh
-RUN chmod 755 /tmp/install-packages.sh \
+RUN chmod 755 /usr/local/bin/with-env.sh /tmp/install-packages.sh \
     && /tmp/install-packages.sh \
     && rm -rf /tmp/aoc-packages /tmp/install-packages.sh
 
-# Native pointfree, for the workshop box under Hoogle. Not a wasm library.
+# pointfree is a native binary, built away from the solution package database.
 COPY install-pointfree.sh /tmp/install-pointfree.sh
 RUN chmod 755 /tmp/install-pointfree.sh \
     && /tmp/install-pointfree.sh \
     && rm -f /tmp/install-pointfree.sh
 
 ENTRYPOINT ["/usr/local/bin/with-env.sh"]
-CMD ["wasm32-wasi-ghc", "--version"]
+CMD ["ghc", "--version"]

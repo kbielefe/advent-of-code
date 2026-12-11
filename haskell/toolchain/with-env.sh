@@ -1,5 +1,5 @@
 #!/bin/sh
-# Source the ghc-wasm-meta env, then run the compile command.
+# Put the pinned Hackage libraries on GHC's package path, then run the command.
 set -eu
-. /opt/ghc-wasm/env
+. /etc/aoc-ghc.env
 exec "$@"

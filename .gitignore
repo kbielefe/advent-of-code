@@ -5,8 +5,9 @@ advent.db-*
 # Machine-local settings.
 .env
 
-# Wasm written by haskell/compile.
-*.wasm
+# Executables written by haskell/compile.
+haskell/hello/Main
+haskell/answer/Answer
 
 # Native download CLI. haskell/cli/build.sh writes these.
 haskell/cli/.cabal

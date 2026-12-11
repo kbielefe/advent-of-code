@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the download CLI with Debian's GHC inside Podman.
-# The wasm image stays the compiler for puzzle code. This CLI is a native program.
+# Puzzle code uses the image from haskell/toolchain. This CLI is a separate program.
 set -eu
 root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$root/haskell/cli/.cabal" "$root/haskell/cli/bin"
