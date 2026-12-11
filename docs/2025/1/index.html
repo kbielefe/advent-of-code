@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>December 1</title>
+	<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+	<link rel="stylesheet" href="../../site.css">
+</head>
+<body>
+	<div class="snow" id="snow" aria-hidden="true"></div>
+	<header class="site-header">
+		<a class="brand" href="../../">
+			<i class="bi bi-tree-fill" aria-hidden="true"></i>
+			<span class="brand-name">Workshop</span>
+		</a>
+		<a class="repo-link" href="https://github.com/kbielefe/advent-of-code">
+			<i class="bi bi-github" aria-hidden="true"></i>
+			GitHub
+		</a>
+	</header>
+	<main>
+		<section class="hero">
+			<div class="day-heading">
+				<span class="day-jump is-empty"></span>
+				<h1>December 1</h1>
+				<a class="day-jump" href="../../2026/1/" aria-label="Next day"><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+			</div>
+			<p class="year-note">2025</p>
+			<a class="puzzle-title" href="https://adventofcode.com/2025/day/1" target="_blank" rel="noreferrer">Secret Entrance</a>
+		</section>
+		<section class="card day">
+			<a class="scenario-link" href="picture.jpg"><img class="scenario" src="picture.jpg" alt="Scenario picture" width="1024" height="1024"></a>
+			<section><h2 class="file-name">Parse.hs</h2><pre class="source"><code><span class="kw">module</span> Parse <span class="kw">where</span>
+
+<span class="kw">data</span> Dir = L | R <span class="kw">deriving</span> (Eq, Show)
+
+<span class="kw">data</span> Rotation = Rotation Dir Int <span class="kw">deriving</span> (Eq, Show)
+
+<span class="kw">data</span> Click = Click Dir <span class="kw">deriving</span> (Eq, Show)
+
+<span class="kw">type</span> Input = [Rotation]
+
+parse :: String -&gt; Input
+parse = map parseRotation . filter (not . null) . lines . filter (/= <span class="string">'\r'</span>)
+
+parseRotation :: String -&gt; Rotation
+parseRotation (<span class="string">'L'</span> : n) = Rotation L (read n)
+parseRotation (<span class="string">'R'</span> : n) = Rotation R (read n)
+parseRotation _ = error <span class="string">"bad rotation"</span>
+</code></pre></section><section><h2 class="file-name">Solve.hs</h2><pre class="source"><code><span class="kw">module</span> Solve <span class="kw">where</span>
+
+<span class="kw">import</span> Parse
+
+answer :: Input -&gt; Int
+answer = length . filter (0 ==) . scanl rotate startPosition
+
+part2 :: Input -&gt; Int
+part2 = answer . (expand =&lt;&lt;)
+
+rotate :: Int -&gt; Rotation -&gt; Int
+rotate start (Rotation L count) = (start - count) `mod` 100
+rotate start (Rotation R count) = (start + count) `mod` 100
+
+expand :: Rotation -&gt; [Rotation]
+expand (Rotation dir count) = replicate count (Rotation dir 1)
+
+startPosition :: Int
+startPosition = 50
+
+<span class="kw">data</span> Step = Step
+  { position :: Int
+  , hitZero :: Bool
+  , rotationDone :: Bool
+  } <span class="kw">deriving</span> (Eq, Show)
+
+steps :: Input -&gt; [Step]
+steps _ = []
+
+afterClick :: Int -&gt; Click -&gt; Int
+afterClick _ _ = 0
+
+clicksAtZero :: Int -&gt; Rotation -&gt; Int
+clicksAtZero _ _ = 0
+
+landed :: Int -&gt; Rotation -&gt; Int
+landed _ _ = 0
+
+<span class="comment">-- Clicks in one rotation that point at 0 before that rotation finishes.</span>
+
+zerosDuring :: Int -&gt; Rotation -&gt; Int
+zerosDuring _ _ = 0
+</code></pre></section>
+		</section>
+	</main>
+	<script type="module">
+		import { renderSnow } from "../../snow.js";
+		renderSnow(document);
+	</script>
+</body>
+</html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>December 7</title>
+	<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+	<link rel="stylesheet" href="../../site.css">
+</head>
+<body>
+	<div class="snow" id="snow" aria-hidden="true"></div>
+	<header class="site-header">
+		<a class="brand" href="../../">
+			<i class="bi bi-tree-fill" aria-hidden="true"></i>
+			<span class="brand-name">Workshop</span>
+		</a>
+		<a class="repo-link" href="https://github.com/kbielefe/advent-of-code">
+			<i class="bi bi-github" aria-hidden="true"></i>
+			GitHub
+		</a>
+	</header>
+	<main>
+		<section class="hero">
+			<div class="day-heading">
+				<a class="day-jump" href="../6/" aria-label="Previous day"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>
+				<h1>December 7</h1>
+				<span class="day-jump is-empty"></span>
+			</div>
+			<p class="year-note">2026</p>
+			<a class="puzzle-title" href="https://adventofcode.com/2026/day/7" target="_blank" rel="noreferrer">Lava Flows</a>
+		</section>
+		<section class="card day">
+			<a class="scenario-link" href="picture.jpg"><img class="scenario" src="picture.jpg" alt="Scenario picture" width="1024" height="1024"></a>
+			<section><h2 class="file-name">Parse.hs</h2><pre class="source"><code><span class="kw">module</span> Parse <span class="kw">where</span>
+
+<span class="kw">data</span> Instr
+  = At Int Int
+  | Offset Int Int String
+  | Between String String
+  | Twice String String <span class="comment">-- Not in input, but derived from `Between` later</span>
+  <span class="kw">deriving</span> (Eq, Show)
+
+<span class="kw">type</span> Input = [(String, Instr)]
+
+parse :: String -&gt; Input
+parse = map parseLine . filter (not . null . words) . lines
+
+parseLine :: String -&gt; (String, Instr)
+parseLine s = <span class="kw">case</span> words s <span class="kw">of</span>
+  [name, <span class="string">"is"</span>, <span class="string">"at"</span>, xy] -&gt;
+    <span class="kw">let</span> (x, y) = splitComma xy <span class="kw">in</span> (name, At x y)
+  [name, <span class="string">"is"</span>, dxy, <span class="string">"from"</span>, other] -&gt;
+    <span class="kw">let</span> (dx, dy) = splitComma dxy <span class="kw">in</span> (name, Offset dx dy other)
+  [name, <span class="string">"is"</span>, <span class="string">"between"</span>, a, <span class="string">"and"</span>, b] -&gt;
+    (name, Between a b)
+  _ -&gt; error (<span class="string">"unrecognized: "</span> ++ s)
+
+readPos :: String -&gt; Int
+readPos = read . dropWhile (==<span class="string">'+'</span>)
+
+splitComma :: String -&gt; (Int, Int)
+splitComma s =
+  <span class="kw">case</span> break (== <span class="string">','</span>) s <span class="kw">of</span>
+    (x, <span class="string">','</span> : y) -&gt; (readPos x, readPos y)
+    _ -&gt; error (<span class="string">"bad coords: "</span> ++ s)
+</code></pre></section><section><h2 class="file-name">Solve.hs</h2><pre class="source"><code><span class="kw">module</span> Solve <span class="kw">where</span>
+
+<span class="kw">import</span> Parse
+<span class="kw">import</span> AoC.Graph (toposort)
+<span class="kw">import</span> Control.Applicative (asum)
+<span class="kw">import</span> Control.Monad (join)
+<span class="kw">import</span> Data.Maybe (fromMaybe, fromJust)
+<span class="kw">import</span> <span class="kw">qualified</span> Data.HashSet      <span class="kw">as</span> HS
+<span class="kw">import</span> <span class="kw">qualified</span> Data.HashMap.Lazy <span class="kw">as</span> HM
+<span class="kw">import</span> Debug.Trace
+
+<span class="kw">type</span> Instructions = HM.HashMap String [Instr]
+<span class="kw">type</span> Result = Maybe (Int, Int)
+<span class="kw">type</span> Results = HM.HashMap String Result
+
+normalizeInput :: Input -&gt; Instructions
+normalizeInput input = HM.fromListWith (++) locations <span class="kw">where</span>
+    locations = concatMap location input
+    location (from, At x y) = [(from, [At x y])]
+    location (from, Offset x y to) = [(from, [Offset x y to]), (to, [Offset (negate x) (negate y) from])]
+    location (from, Between a b) = [(from, [Between a b]), (a, [Twice b from]), (b, [Twice a from])]
+
+calculateInstr :: Results -&gt; Instructions -&gt; Instr -&gt; Result
+calculateInstr results instructions instr = result <span class="kw">where</span>
+    result = <span class="kw">case</span> instr <span class="kw">of</span>
+        At x y -&gt;
+            Just (x, y)
+        Offset x y to -&gt; <span class="kw">do</span>
+            (toX, toY) &lt;- join $ HM.lookup to results
+            return (toX + x, toY + y)
+        Between a b -&gt; <span class="kw">do</span>
+            (ax, ay) &lt;- join $ HM.lookup a results
+            (bx, by) &lt;- join $ HM.lookup b results
+            return ((ax + bx) `div` 2, (ay + by) `div` 2)
+        Twice a b -&gt; <span class="kw">do</span>
+            (ax, ay) &lt;- join $ HM.lookup a results
+            (bx, by) &lt;- join $ HM.lookup b results
+            return (2 * bx - ax, 2 * by - ay)
+
+calculate :: Results -&gt; Instructions -&gt; String -&gt; Result
+calculate results instructions from = <span class="kw">do</span>
+    instrs &lt;- HM.lookup from instructions
+    result &lt;- asum $ map (calculateInstr results instructions) instrs
+    return result
+
+format :: Result -&gt; String
+format (Just (x, y)) = (show x) ++ <span class="string">","</span> ++ (show y)
+format Nothing = <span class="string">"No solution found"</span>
+
+neighbors :: Instructions -&gt; String -&gt; HS.HashSet String
+neighbors instructions node = HS.fromList $ concatMap toNode $ fromMaybe [] $ HM.lookup node instructions <span class="kw">where</span>
+    toNode (At _ _)       = []
+    toNode (Offset _ _ a) = [a]
+    toNode (Between a b)  = [a, b]
+    toNode (Twice a b)    = [a, b]
+
+solve :: Instructions -&gt; Results -&gt; String -&gt; Results
+solve instructions results node = HM.insert node result results <span class="kw">where</span>
+    result = calculate results instructions node
+
+answer :: String -&gt; Input -&gt; String
+answer from input = format $ join $ HM.lookup from $ foldl' (solve instructions) HM.empty solveOrder <span class="kw">where</span>
+    instructions = normalizeInput input
+    solveOrder = toposort (neighbors instructions) from
+
+part1 :: Input -&gt; String
+part1 = answer <span class="string">"SHOVEL"</span>
+
+part2 :: Input -&gt; String
+part2 = answer <span class="string">"X"</span>
+</code></pre></section>
+		</section>
+	</main>
+	<script type="module">
+		import { renderSnow } from "../../snow.js";
+		renderSnow(document);
+	</script>
+</body>
+</html>

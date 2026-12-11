@@ -36,6 +36,15 @@
         ],
         "createdAt": "2026-12-02T04:49:00.222Z",
         "reason": "Karl, 2026-10-29: Workshop page background is cream, taken from who-do-i-have. The Pages site uses that same theme."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "docs/*/*/index.html"
+        ],
+        "createdAt": "2026-12-11T01:59:22.214Z",
+        "reason": "Karl, 2026-10-29: the Pages day pages use the cream page from who-do-i-have, recorded in PRODUCT.md Brand Commitments"
       }
     ]
   }

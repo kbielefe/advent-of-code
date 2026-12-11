@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>December 4</title>
+	<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+	<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+	<link rel="stylesheet" href="../../site.css">
+</head>
+<body>
+	<div class="snow" id="snow" aria-hidden="true"></div>
+	<header class="site-header">
+		<a class="brand" href="../../">
+			<i class="bi bi-tree-fill" aria-hidden="true"></i>
+			<span class="brand-name">Workshop</span>
+		</a>
+		<a class="repo-link" href="https://github.com/kbielefe/advent-of-code">
+			<i class="bi bi-github" aria-hidden="true"></i>
+			GitHub
+		</a>
+	</header>
+	<main>
+		<section class="hero">
+			<div class="day-heading">
+				<a class="day-jump" href="../3/" aria-label="Previous day"><i class="bi bi-chevron-left" aria-hidden="true"></i></a>
+				<h1>December 4</h1>
+				<a class="day-jump" href="../5/" aria-label="Next day"><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+			</div>
+			<p class="year-note">2026</p>
+			<a class="puzzle-title" href="https://adventofcode.com/2026/day/4" target="_blank" rel="noreferrer">Perilous Pier</a>
+		</section>
+		<section class="card day">
+			<a class="scenario-link" href="picture.jpg"><img class="scenario" src="picture.jpg" alt="Scenario picture" width="1024" height="1024"></a>
+			<section><h2 class="file-name">Parse.hs</h2><pre class="source"><code><span class="kw">module</span> Parse <span class="kw">where</span>
+
+<span class="kw">type</span> Color = Char
+<span class="kw">type</span> Barcode = [Maybe Color]
+<span class="kw">type</span> Input = [Barcode]
+
+parse :: String -&gt; Input
+parse = map (map cell) . filter (not . null) . lines
+  <span class="kw">where</span>
+    cell <span class="string">'?'</span> = Nothing
+    cell c = Just c</code></pre></section><section><h2 class="file-name">Solve.hs</h2><pre class="source"><code><span class="kw">module</span> Solve <span class="kw">where</span>
+
+<span class="kw">import</span> Parse
+<span class="kw">import</span> Data.List (find, nub)
+<span class="kw">import</span> Data.Maybe (catMaybes, fromJust)
+<span class="kw">import</span> Data.HashMap.Lazy (empty, (!?), insert)
+
+fitsInSize :: Barcode -&gt; Int -&gt; Bool
+fitsInSize barcode size = fits empty 0 barcode <span class="kw">where</span>
+  next idx = (idx + 1) `mod` size 
+  fits instructions _ [] = True
+  fits instructions idx (Nothing : barcode) = fits instructions (next idx) barcode
+  fits instructions idx (Just color : barcode) = <span class="kw">case</span> (instructions !? idx) <span class="kw">of</span>
+    Nothing             -&gt; fits (insert idx color instructions) (next idx) barcode
+    Just c | c == color -&gt; fits instructions (next idx) barcode
+    otherwise           -&gt; False
+
+minInstructions :: Barcode -&gt; Int
+minInstructions barcode = fromJust $ find (fitsInSize barcode) [minSize..maxSize] <span class="kw">where</span>
+  minSize = max 1 $ length $ nub $ catMaybes barcode
+  maxSize = length barcode
+
+part1 :: Input -&gt; Int
+part1 = sum . map minInstructions
+
+part2 :: Input -&gt; Int
+part2 = minInstructions . concat
+</code></pre></section>
+		</section>
+	</main>
+	<script type="module">
+		import { renderSnow } from "../../snow.js";
+		renderSnow(document);
+	</script>
+</body>
+</html>

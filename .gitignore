@@ -1,14 +1,14 @@
-node_modules
-package-lock.json
-dist
-
-# Local database: puzzle text, inputs, examples, fixtures, scaffold files, pictures, guesses, session id.
+# Local database: puzzle text, inputs, pictures, and the session id.
 advent.db
 advent.db-*
 
-# Machine-local settings, including the Alloy OTLP endpoint.
+# Machine-local settings.
 .env
 
-# Wasm written by haskell/compile. The published site is the exception.
+# Wasm written by haskell/compile.
 *.wasm
-!docs/**/*.wasm
+
+# Native download CLI. haskell/cli/build.sh writes these.
+haskell/cli/.cabal
+haskell/cli/bin
+haskell/cli/dist-newstyle

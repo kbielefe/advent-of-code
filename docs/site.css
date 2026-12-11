@@ -1,238 +1,297 @@
+:root {
+	--color-christmas-red: #a93226;
+	--color-christmas-green: #2c7744;
+	--color-christmas-gold: #f1c40f;
+	--color-christmas-snow: #eef3f8;
+	--color-cream: #faf6ee;
+	--color-card: #fffdf8;
+	--color-ink: #2c2416;
+	--color-muted: #6b5e4e;
+	--color-code-keyword: #226338;
+	--color-code-string: #6e4512;
+	--color-line: #eadcc0;
+	--shadow: 0 18px 50px rgba(125, 36, 28, 0.1);
+	--header-height: 4.75rem;
+	--font-display: "Mountains of Christmas", "Iowan Old Style", Palatino, "Palatino Linotype", serif;
+	--font-reading: Inter, system-ui, sans-serif;
+	--font-code: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, monospace;
+	--text-display: clamp(2.6rem, 8vw, 4.25rem);
+	--text-year: clamp(1.35rem, 2.4vw, 1.75rem);
+	--text-brand: clamp(1.85rem, 3.2vw, 2.2rem);
+	--text-title: clamp(1.7rem, 3vw, 2.5rem);
+	--text-body: 1rem;
+	--text-meta: 0.875rem;
+	--text-code: 0.8125rem;
+	--leading-body: 1.6;
+	--leading-display: 1.05;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	color-scheme: light;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+	font-family: var(--font-reading);
+	font-size: var(--text-body);
+	font-weight: 400;
+	font-synthesis: none;
+	color: var(--color-ink);
+	background: radial-gradient(circle at top, #fff 0%, var(--color-cream) 42%, #e7efe4 100%), var(--color-cream);
+	line-height: var(--leading-body);
+}
+
+::selection {
+	background: var(--color-christmas-gold);
+	color: var(--color-ink);
+}
+
+h1,
+.brand-name,
+.puzzle-title {
+	font-family: var(--font-display);
+	font-weight: 700;
+	line-height: var(--leading-display);
+}
+
+.site-header {
+	position: relative;
+	z-index: 2;
+	min-height: var(--header-height);
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 1rem;
+	padding: 0.75rem 1.25rem;
+	background: var(--color-christmas-red);
+	box-shadow: 0 2px 0 var(--color-christmas-gold);
+}
+
+.brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.7rem;
+	color: var(--color-christmas-snow);
+	font-size: var(--text-brand);
+	text-decoration: none;
+}
+
+.brand i,
+.repo-link i {
+	color: var(--color-christmas-gold);
+}
+
+.brand-name {
+	font-size: var(--text-brand);
+	line-height: 1.4;
+}
+
 .repo-link {
 	display: inline-flex;
 	align-items: center;
 	gap: 0.45rem;
-	flex-shrink: 0;
 	color: var(--color-christmas-snow);
 	font-size: var(--text-meta);
 	font-weight: 600;
-	letter-spacing: 0.02em;
-	line-height: 1.2;
 	text-decoration: none;
 	text-underline-offset: 0.2em;
 }
 
-.repo-link i {
-	color: var(--color-christmas-gold);
-	font-size: 1.15em;
-}
-
-.repo-link:hover {
+.repo-link:hover,
+.puzzle-title:hover {
 	text-decoration: underline;
 	text-decoration-color: var(--color-christmas-gold);
-	text-decoration-thickness: 2px;
+	text-underline-offset: 0.12em;
 }
 
-.repo-link:focus-visible {
+.brand:focus-visible,
+.repo-link:focus-visible,
+.day-jump:focus-visible,
+.puzzle-title:focus-visible,
+.scenario-link:focus-visible {
 	outline: 2px solid var(--color-christmas-gold);
 	outline-offset: 3px;
 	border-radius: 0.2rem;
 }
 
-a.puzzle-title {
+main {
+	width: min(72rem, calc(100% - 2rem));
+	margin: 0 auto;
+	padding: 0.65rem 0 2.75rem;
+}
+
+.hero {
+	text-align: center;
+}
+
+.day-heading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.85rem;
+}
+
+h1 {
+	margin: 0.35rem 0 0.15rem;
+	color: var(--color-christmas-red);
+	font-size: var(--text-display);
+}
+
+.year-note {
+	margin: 0;
+	color: var(--color-ink);
+	font-size: var(--text-year);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.puzzle-title {
 	display: block;
 	width: fit-content;
 	max-width: 100%;
+	margin: 0.85rem auto 0;
+	color: var(--color-christmas-red);
+	font-size: var(--text-title);
 	text-decoration: none;
 }
 
-a.puzzle-title:hover {
-	text-decoration: underline;
-	text-decoration-color: var(--color-christmas-gold);
-	text-decoration-thickness: 3px;
-	text-underline-offset: 0.12em;
-}
-
-.site-input-label {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.5rem;
-	margin: 0;
-	color: var(--color-muted);
-	font-size: var(--text-label);
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	line-height: 1.3;
-	text-transform: uppercase;
-}
-
-.source-stack {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 0.45rem;
-}
-
-.source-stack .stub-card,
-.source-stack .parser-strip {
-	width: 100%;
-}
-
-.run-result {
-	display: flex;
-	flex-direction: column;
-	gap: 0.85rem;
-	margin-top: 0.4rem;
-}
-
-.input-block {
-	display: flex;
-	flex-direction: column;
-	gap: 0.75rem;
-}
-
-.input-bar {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 0.75rem 1rem;
-}
-
-.input-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 0.5rem;
-}
-
-.file-button,
-.paste-toggle {
-	position: relative;
+.day-jump {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	min-height: 2.75rem;
-	margin: 0;
-	padding: 0.4rem 0.95rem;
+	width: 2.4rem;
+	height: 2.4rem;
 	border: 2px solid var(--color-christmas-green);
 	border-radius: 999px;
+	color: var(--color-christmas-green);
 	background: #fff;
-	color: var(--color-christmas-green);
-	font-family: var(--font-reading);
-	font-size: var(--text-meta);
-	font-weight: 600;
-	letter-spacing: 0;
-	line-height: 1.2;
-	text-transform: none;
-	cursor: pointer;
+	text-decoration: none;
 }
 
-.file-button input {
-	position: absolute;
-	inset: 0;
-	width: 100%;
-	height: 100%;
-	margin: 0;
-	opacity: 0;
-	cursor: pointer;
-	font-size: 0;
+.day-jump.is-empty {
+	visibility: hidden;
 }
 
-.file-button:focus-within,
-.paste-toggle:focus-visible {
-	outline: 2px solid var(--color-christmas-gold);
-	outline-offset: 3px;
-}
-
-.paste-toggle[aria-expanded="true"] {
-	background: var(--color-christmas-green);
-	color: var(--color-christmas-snow);
-}
-
-.file-button:has(input:disabled),
-.paste-toggle:disabled {
-	opacity: 0.55;
-	cursor: wait;
-}
-
-.viz-fold {
-	margin: 0;
-	padding: 0.55rem 0.9rem 0.7rem;
-	border: 1px solid var(--color-line);
-	border-radius: 0.85rem;
+.card {
+	margin-top: 1.25rem;
 	background: var(--color-card);
-	color: var(--color-christmas-green);
+	border: 1px solid var(--color-line);
+	border-radius: 1.25rem;
+	box-shadow: var(--shadow);
+	padding: 1.25rem;
+}
+
+.day {
+	display: grid;
+	gap: 1.25rem;
+}
+
+.scenario-link {
+	display: block;
+	width: min(100%, 28rem);
+	margin: 0 auto;
+}
+
+.scenario {
+	display: block;
+	width: 100%;
+	height: auto;
+	border: 1px solid var(--color-line);
+	border-radius: 1rem;
+	background: #fff;
+}
+
+.file-name {
+	margin: 0 0 0.45rem;
 	font-family: var(--font-reading);
 	font-size: var(--text-meta);
-	font-weight: 600;
-}
-
-.viz-fold summary {
-	cursor: pointer;
-}
-
-.viz-fold summary::marker {
-	color: var(--color-christmas-green);
-}
-
-.viz-fold[open] summary {
-	margin-bottom: 0.85rem;
-}
-
-#viz-root {
-	min-width: 0;
-	color: var(--color-ink);
-	font-weight: 400;
-}
-
-.site-input {
-	width: 100%;
-	min-height: 8rem;
-	margin: 0;
-	padding: 0.85rem 0.9rem;
-	border: 1px solid var(--color-line);
-	border-radius: 0.55rem;
-	background: var(--color-cream);
-	color: var(--color-ink);
-	caret-color: var(--color-christmas-red);
-	font-family: var(--font-code);
-	font-size: 0.95rem;
-	line-height: 1.55;
-	resize: vertical;
-	tab-size: 4;
-}
-
-.solve-source {
-	position: static;
-	inset: auto;
-	min-height: 16rem;
-	max-height: 32rem;
-	overflow: auto;
-	color: var(--color-ink);
-	background: var(--color-cream);
-	border-radius: 0.55rem;
-	pointer-events: auto;
-}
-
-.answers {
-	display: flex;
-	flex-direction: column;
-	gap: 0.75rem;
-}
-
-.answer-block h2 {
-	margin: 0 0 0.35rem;
-	font-family: var(--font-reading);
-	font-size: var(--text-label);
 	font-weight: 600;
 	letter-spacing: 0.04em;
-	line-height: 1.3;
 	text-transform: uppercase;
 	color: var(--color-muted);
 }
 
-.answer-block .answer-value {
+.source {
 	margin: 0;
+	overflow: auto;
+	padding: 1rem 1.1rem;
+	border: 1px solid var(--color-line);
+	border-radius: 0.75rem;
+	background: #fff;
+	color: var(--color-ink);
+	font-family: var(--font-code);
+	font-size: var(--text-code);
+	line-height: 1.45;
 }
 
-.answer-time {
-	margin: 0.35rem 0 0;
-	color: var(--color-muted);
-	font-family: var(--font-reading);
-	font-size: var(--text-meta);
+.kw {
+	color: var(--color-code-keyword);
 	font-weight: 600;
-	font-variant-numeric: tabular-nums;
+}
+
+.string {
+	color: var(--color-code-string);
+}
+
+.comment {
+	color: var(--color-muted);
+}
+
+.hole {
+	color: var(--color-christmas-red);
+}
+
+.snow {
+	position: fixed;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+	z-index: 50;
+}
+
+.snowflake {
+	position: absolute;
+	top: -1.5rem;
+	color: #fff;
+	text-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+	animation-name: snowfall;
+	animation-timing-function: linear;
+	animation-iteration-count: infinite;
+	pointer-events: none;
+}
+
+@keyframes snowfall {
+	0% {
+		transform: translateX(0) translateY(-20px) rotate(0turn);
+	}
+
+	100% {
+		transform: translateX(var(--snowflake-translation)) translateY(100vh) rotate(var(--snowflake-rotation));
+	}
+}
+
+@media (min-width: 800px) {
+	.day {
+		grid-template-columns: 20rem 1fr;
+		align-items: start;
+	}
+
+	.scenario-link {
+		grid-row: 1 / span 4;
+		margin: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.snow,
+	.snowflake {
+		display: none;
+	}
 }

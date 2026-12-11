@@ -78,8 +78,7 @@ EOF
     ghc_flags="-no-hs-main -optl-mexec-model=reactor -optl-Wl,--export=$list"
 fi
 
-# haskell/lib is on the import path for a day directory and for a
-# temporary directory the workshop writes. The mount is read-only.
+# haskell/lib is on the import path for a day directory. The mount is read-only.
 # Interface files go to -outputdir.
 lib_args=
 if [ -d "$lib" ]; then

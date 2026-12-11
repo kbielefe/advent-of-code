@@ -1,0 +1,11 @@
+#!/bin/sh
+# Download a puzzle part and the official input into advent.db.
+set -eu
+root=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+bin="$root/haskell/cli/bin/aoc"
+if [ ! -x "$bin" ]; then
+    echo "missing $bin" >&2
+    echo "build it with: $root/haskell/cli/build.sh" >&2
+    exit 1
+fi
+exec "$bin" --db "$root/advent.db" "$@"

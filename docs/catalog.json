@@ -4,78 +4,49 @@
       "year": 2025,
       "day": 1,
       "title": "Secret Entrance",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2025/1/picture.jpg",
-      "viz": null
+      "picture": "2025/1/picture.jpg"
     },
     {
       "year": 2026,
       "day": 1,
       "title": "Dusty Shed",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/1/picture.jpg",
-      "viz": null
+      "picture": "2026/1/picture.jpg"
     },
     {
       "year": 2026,
       "day": 2,
       "title": "Fulminating Farmland",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/2/picture.jpg",
-      "viz": "2026/2/viz.js"
+      "picture": "2026/2/picture.jpg"
     },
     {
       "year": 2026,
       "day": 3,
       "title": "Foggy Forest",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/3/picture.jpg",
-      "viz": null
+      "picture": "2026/3/picture.jpg"
     },
     {
       "year": 2026,
       "day": 4,
       "title": "Perilous Pier",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/4/picture.jpg",
-      "viz": null
+      "picture": "2026/4/picture.jpg"
     },
     {
       "year": 2026,
       "day": 5,
       "title": "Rhythmic Factory",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/5/picture.jpg",
-      "viz": null
+      "picture": "2026/5/picture.jpg"
     },
     {
       "year": 2026,
       "day": 6,
       "title": "Obscured Airfield",
-      "parts": [
-        1,
-        2
-      ],
-      "picture": "2026/6/picture.jpg",
-      "viz": null
+      "picture": "2026/6/picture.jpg"
+    },
+    {
+      "year": 2026,
+      "day": 7,
+      "title": "Lava Flows",
+      "picture": "2026/7/picture.jpg"
     }
   ]
 }
