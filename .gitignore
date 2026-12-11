@@ -8,6 +8,7 @@ advent.db-*
 # Executables written by haskell/compile.
 haskell/hello/Main
 haskell/answer/Answer
+Solve
 
 # Native download CLI. haskell/cli/build.sh writes these.
 haskell/cli/.cabal
