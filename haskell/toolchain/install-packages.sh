@@ -45,6 +45,7 @@ if ! /tmp/smoke > /tmp/smoke.out; then
     exit 1
 fi
 if ! head -n 1 /tmp/smoke.out | grep -qx '3' \
+    || ! grep -qxF 'Just [5,6,-2]' /tmp/smoke.out \
     || ! tail -n 1 /tmp/smoke.out | grep -qxF '["ab","cd"]'; then
     echo "smoke output was unexpected" >&2
     cat /tmp/smoke.out >&2

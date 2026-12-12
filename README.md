@@ -34,9 +34,9 @@ haskell/compile 2026/1/Solve.hs
 haskell/compile haskell/hello/Main.hs
 ```
 
-`haskell/compile FILE.hs` typechecks the file. When the module defines `main`, it also writes an x86-64 executable next to the source. The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, `extra` 1.8.1, and `integer-roots` 1.0.4.0. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
+`haskell/compile FILE.hs` typechecks the file. When the module defines `main`, it also writes an x86-64 executable next to the source. The image also contains `vector` 0.13.2.0, `hashable` 1.5.1.0, `unordered-containers` 0.2.21.1, `megaparsec` 9.8.3, `split` 0.2.5.1, `extra` 1.8.1, `integer-roots` 1.0.4.0, and `linearEqSolver` 2.4. A solution imports those directly. The versions and the image build step are in `haskell/toolchain`.
 
-`./run YEAR DAY official` reads that official input from `advent.db` and writes it to `YEAR/DAY/Solve` on stdin. `./run YEAR DAY scratch NAME` does the same for a named scratch input. The executable has to exist already.
+`./run YEAR DAY official` reads that official input from `advent.db` and writes it to `YEAR/DAY/Solve` on stdin. `./run YEAR DAY scratch NAME` does the same for a named scratch input. The executable has to exist already. `./run` starts that executable in the `localhost/aoc-z3:trixie` image, which has Z3 on `PATH`, and prints bash's `time` for the run. SBV calls that `z3` program when a solution uses `linearEqSolver`. The host does not install Z3.
 
 ```sh
 haskell/compile 2026/8/Solve.hs

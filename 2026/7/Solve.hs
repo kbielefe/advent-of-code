@@ -1,67 +1,49 @@
 module Solve where
 
 import Parse
-import AoC.Graph (toposort)
-import Control.Applicative (asum)
-import Control.Monad (join)
-import Data.Maybe (fromMaybe, fromJust)
-import qualified Data.HashSet      as HS
+import Data.List (nub)
+import Data.Maybe (fromJust)
+import Math.LinearEquationSolver (Solver(Z3), solveIntegerLinearEqs)
 import qualified Data.HashMap.Lazy as HM
-import Debug.Trace
 
-type Instructions = HM.HashMap String [Instr]
-type Result = Maybe (Int, Int)
-type Results = HM.HashMap String Result
+type Loc = String
 
-normalizeInput :: Input -> Instructions
-normalizeInput input = HM.fromListWith (++) locations where
-    locations = concatMap location input
-    location (from, At x y) = [(from, [At x y])]
-    location (from, Offset x y to) = [(from, [Offset x y to]), (to, [Offset (negate x) (negate y) from])]
-    location (from, Between a b) = [(from, [Between a b]), (a, [Twice b from]), (b, [Twice a from])]
+main :: IO ()
+main = getContents >>= (putStrLn . part1 . parse)
 
-calculateInstr :: Results -> Instructions -> Instr -> Result
-calculateInstr results instructions instr = result where
-    result = case instr of
-        At x y ->
-            Just (x, y)
-        Offset x y to -> do
-            (toX, toY) <- join $ HM.lookup to results
-            return (toX + x, toY + y)
-        Between a b -> do
-            (ax, ay) <- join $ HM.lookup a results
-            (bx, by) <- join $ HM.lookup b results
-            return ((ax + bx) `div` 2, (ay + by) `div` 2)
-        Twice a b -> do
-            (ax, ay) <- join $ HM.lookup a results
-            (bx, by) <- join $ HM.lookup b results
-            return (2 * bx - ax, 2 * by - ay)
+allLocations :: Input -> HM.HashMap Loc Int
+allLocations input = HM.fromList $ zip locList [0..] where
+    locList = nub $ concatMap locs input
+    locs (from, (At _ _))        = [from]
+    locs (from, (Offset _ _ to)) = [from, to]
+    locs (from, (Between a b))   = [from, a, b]
 
-calculate :: Results -> Instructions -> String -> Result
-calculate results instructions from = do
-    instrs <- HM.lookup from instructions
-    result <- asum $ map (calculateInstr results instructions) instrs
-    return result
+sparse :: HM.HashMap Loc Int -> Int -> [(Loc, Int)] -> [Int]
+sparse locs size params = [HM.findWithDefault 0 i valsByIndex | i <- [0..size-1]] where
+    valsByIndex = HM.fromList $ map ivForParam params
+    ivForParam (loc, v) = (fromJust $ HM.lookup loc locs, v)
 
-format :: Result -> String
-format (Just (x, y)) = (show x) ++ "," ++ (show y)
-format Nothing = "No solution found"
+coeffs :: Input -> [[(Loc, Int)]]
+coeffs = map f where
+    f (from, (At _ _))        = [(from, 1)]
+    f (from, (Offset _ _ to)) = [(to, -1), (from, 1)]
+    f (from, (Between a b))   = [(a, 1), (b, 1), (from, -2)]
 
-neighbors :: Instructions -> String -> HS.HashSet String
-neighbors instructions node = HS.fromList $ concatMap toNode $ fromMaybe [] $ HM.lookup node instructions where
-    toNode (At _ _)       = []
-    toNode (Offset _ _ a) = [a]
-    toNode (Between a b)  = [a, b]
-    toNode (Twice a b)    = [a, b]
+results :: Input -> [(Int, Int)]
+results = map f . map snd where
+    f (At x y)       = (x, y)
+    f (Offset x y _) = (x, y)
+    f (Between _ _)  = (0, 0)
 
-solve :: Instructions -> Results -> String -> Results
-solve instructions results node = HM.insert node result results where
-    result = calculate results instructions node
-
-answer :: String -> Input -> String
-answer from input = format $ join $ HM.lookup from $ foldl' (solve instructions) HM.empty solveOrder where
-    instructions = normalizeInput input
-    solveOrder = toposort (neighbors instructions) from
+answer :: Loc -> Input -> String
+answer from input = "" where
+    locs = allLocations input
+    allResults = results input
+    xResults = map fst allResults
+    yResults = map snd allResults
+    allCoeffs = map (sparse locs) $ coeffs input
+    xCoeffs = map (map fst) allCoeffs
+    yCoeffs = map (map snd) allCoeffs
 
 part1 :: Input -> String
 part1 = answer "SHOVEL"

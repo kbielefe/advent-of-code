@@ -98,7 +98,20 @@ if [ "$found" != 1 ]; then
     exit 1
 fi
 
+image=localhost/aoc-z3:trixie
+if ! podman image exists "$image"; then
+    echo "missing image $image" >&2
+    echo "build it with: $root/haskell/toolchain/build.sh" >&2
+    exit 1
+fi
+
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 query "SELECT body FROM inputs WHERE $where;" > "$tmp"
-"$solve" < "$tmp"
+# The binary is linked against libgmp, libffi, and libnuma. SBV looks up z3
+# on PATH when a solution asks for it. This image has those. bash's time runs
+# in the container, so the figure is the binary.
+podman run --rm --network=none -i \
+    -v "$solve:/solve:ro,Z" \
+    "$image" \
+    bash -c 'time /solve' < "$tmp"

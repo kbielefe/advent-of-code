@@ -19,6 +19,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && ghc --numeric-version | grep -qx "$GHC_VERSION" \
     && ghc -e 'if System.Info.arch == "x86_64" then pure () else fail System.Info.arch'
 
+# SBV starts the z3 executable when a program solves. It does not link libz3.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        z3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && command -v z3 >/dev/null
+
 COPY with-env.sh /usr/local/bin/with-env.sh
 
 # Hackage libraries for solutions. The compiler layer stays cached.
