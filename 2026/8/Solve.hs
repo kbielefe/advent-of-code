@@ -8,7 +8,7 @@ import Data.Maybe (fromJust)
 import Math.NumberTheory.Roots (integerSquareRoot)
 
 main :: IO ()
-main = getContents >>= (putStrLn . part1 . parse)
+main = getContents >>= (putStrLn . part2 . parse)
 
 nextTarget :: Int -> Int -> Int
 nextTarget seedLength target = step + stepEnd - target where
@@ -17,9 +17,7 @@ nextTarget seedLength target = step + stepEnd - target where
     stepStart = stepEnd - step + 1
 
 getStep :: Int -> Int -> Int
-getStep seedLength target = if estimatedStepEnd < target then estimatedStep + 1 else estimatedStep where
-    estimatedStep = (integerSquareRoot (1 + 8 * (target - seedLength)) - 1) `div` 2
-    estimatedStepEnd = estimatedStep * (estimatedStep + 1) `div` 2 + seedLength
+getStep seedLength target = (integerSquareRoot (8 * (target - seedLength)) + 1) `div` 2
 
 answer :: Input -> String
 answer input@Input {..} = map letterAt [0..(passwordLength - 1)] where
