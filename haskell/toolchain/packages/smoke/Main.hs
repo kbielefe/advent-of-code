@@ -7,6 +7,7 @@ import Data.List.Split (splitOn)
 import qualified Data.Map as M
 import qualified Data.Vector as V
 import Data.Void (Void)
+import Math.NumberTheory.Roots (integerSquareRoot)
 import Text.Megaparsec (Parsec, parseMaybe)
 import Text.Megaparsec.Char (string)
 
@@ -14,6 +15,7 @@ import Text.Megaparsec.Char (string)
 -- that a boot library such as containers is still visible beside them.
 main :: IO ()
 main = do
+  print (integerSquareRoot (10 :: Int))
   print (V.fromList [1, 2, 3 :: Int] V.! 1)
   print (hash ("aoc" :: String))
   print (HM.lookup "a" (HM.fromList [("a", 1 :: Int)]))

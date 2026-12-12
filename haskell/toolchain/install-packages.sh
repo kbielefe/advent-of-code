@@ -44,7 +44,7 @@ if ! /tmp/smoke > /tmp/smoke.out; then
     cat /tmp/smoke.out >&2 || true
     exit 1
 fi
-if ! head -n 1 /tmp/smoke.out | grep -qx '2' \
+if ! head -n 1 /tmp/smoke.out | grep -qx '3' \
     || ! tail -n 1 /tmp/smoke.out | grep -qxF '["ab","cd"]'; then
     echo "smoke output was unexpected" >&2
     cat /tmp/smoke.out >&2

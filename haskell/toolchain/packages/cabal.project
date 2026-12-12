@@ -1,7 +1,7 @@
 packages: .
 index-state: 2026-12-04T00:00:00Z
 
--- These are the Hackage units the image build compiles in. The six libraries
+-- These are the Hackage units the image build compiles in. The seven libraries
 -- a solution imports are named in aoc-packages.cabal. The rest are the
 -- dependencies that plan selects at this index-state.
 constraints:
@@ -17,4 +17,5 @@ constraints:
   integer-logarithms == 1.0.5,
   case-insensitive == 1.2.2.0,
   extra == 1.8.1,
+  integer-roots == 1.0.4.0,
   clock == 0.8.4

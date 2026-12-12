@@ -3,21 +3,30 @@
 module Solve where
 
 import Parse
-import Data.Sequence (Seq, (><))
-import Data.Foldable (toList, foldl')
-import qualified Data.Sequence as Seq
+import Data.List (find)
+import Data.Maybe (fromJust)
+import Math.NumberTheory.Roots (integerSquareRoot)
 
 main :: IO ()
 main = getContents >>= (putStrLn . part1 . parse)
 
-extend :: Seq Char -> Int -> Seq Char
-extend input step = input >< suffix where
-    suffix = Seq.reverse $ Seq.take step $ Seq.drop (step - 1) input
+nextTarget :: Int -> Int -> Int
+nextTarget seedLength target = step + stepEnd - target where
+    step = getStep seedLength target
+    stepEnd = step * (step + 1) `div` 2 + seedLength
+    stepStart = stepEnd - step + 1
+
+getStep :: Int -> Int -> Int
+getStep seedLength target = if estimatedStepEnd < target then estimatedStep + 1 else estimatedStep where
+    estimatedStep = (integerSquareRoot (1 + 8 * (target - seedLength)) - 1) `div` 2
+    estimatedStepEnd = estimatedStep * (estimatedStep + 1) `div` 2 + seedLength
 
 answer :: Input -> String
-answer Input {..} = toList $ password where
-    password = Seq.take passwordLength $ Seq.drop (passwordStart - 1) $ head $ dropWhile ((< (passwordStart + passwordLength)). Seq.length ) $ scanl extend (Seq.fromList seed) [1..]
-
+answer input@Input {..} = map letterAt [0..(passwordLength - 1)] where
+    letterAt offset = seed !! (indexAt offset - 1)
+    indexAt offset = fromJust $ find (<=(length seed)) $ targets offset
+    targets offset = iterate (nextTarget (length seed)) (passwordStart + offset)
+    
 part1 :: Input -> String
 part1 = answer
 
