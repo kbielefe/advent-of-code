@@ -2,8 +2,9 @@ module Solve where
 
 import Parse
 import Data.List (nub)
-import Data.Maybe (fromJust)
-import Math.LinearEquationSolver (Solver(Z3), solveIntegerLinearEqs)
+import Data.Maybe (fromJust, fromMaybe)
+import Data.Ratio (numerator)
+import Math.LinearEquationSolver (Solver(Z3), solveRationalLinearEqs)
 import qualified Data.HashMap.Lazy as HM
 
 type Loc = String
@@ -12,7 +13,7 @@ main :: IO ()
 main = do
     raw <- getContents
     let input = parse raw
-    result <- part1 input
+    result <- part2 input
     putStrLn result
 
 allLocations :: Input -> HM.HashMap Loc Int
@@ -39,29 +40,29 @@ results = map f . map snd where
     f (Offset x y _) = (x, y)
     f (Between _ _)  = (0, 0)
 
-params :: HM.HashMap Loc Int -> Input -> ([[Integer]], [Integer], [Integer])
+params :: HM.HashMap Loc Int -> Input -> ([[Rational]], [Rational], [Rational])
 params locs input = (xyCoeffs, xResults, yResults) where
     allResults = results input
-    xResults = map toInteger $ map fst allResults
-    yResults = map toInteger $ map snd allResults
-    xyCoeffs = map (map toInteger) $ map (sparse locs (HM.size locs)) (coeffs input)
+    xResults = map toRational $ map fst allResults
+    yResults = map toRational $ map snd allResults
+    xyCoeffs = map (map toRational) $ map (sparse locs (HM.size locs)) (coeffs input)
 
-solutionsToString :: Maybe Int -> Maybe [Integer] -> Maybe [Integer] -> String
-solutionsToString ix xs ys = fromJust $ do
+solutionsToString :: Maybe Int -> Maybe [Rational] -> Maybe [Rational] -> String
+solutionsToString ix xs ys = fromMaybe "No solution found" $ do
     x <- xs
     y <- ys
     i <- ix
     let xAnswer = x !! i
     let yAnswer = y !! i
-    return $ (show xAnswer) ++ "," ++ (show yAnswer)
+    return $ (show (numerator xAnswer)) ++ "," ++ (show (numerator yAnswer))
 
 answer :: Loc -> Input -> IO String
 answer loc input = do
     let locs = allLocations input
     let resultIndex = HM.lookup loc locs
     let (xyCoeffs, xResults, yResults) = params locs input
-    xSolution <- solveIntegerLinearEqs Z3 xyCoeffs xResults
-    ySolution <- solveIntegerLinearEqs Z3 xyCoeffs yResults
+    xSolution <- solveRationalLinearEqs Z3 xyCoeffs xResults
+    ySolution <- solveRationalLinearEqs Z3 xyCoeffs yResults
     return $ solutionsToString resultIndex xSolution ySolution
 
 part1 :: Input -> IO String
